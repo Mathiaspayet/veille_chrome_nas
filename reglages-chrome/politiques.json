@@ -1,5 +1,8 @@
 {
   "RestoreOnStartup": 1,
   "PasswordManagerEnabled": false,
-  "AutofillCreditCardEnabled": false
+  "AutofillCreditCardEnabled": false,
+  "DownloadDirectory": "/config/Downloads",
+  "PromptForDownloadLocation": false,
+  "AlwaysOpenPdfExternally": true
 }

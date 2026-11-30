@@ -56,8 +56,13 @@ export PUID PGID
 # Le Docker de Synology refuse de démarrer un conteneur si un dossier
 # qu'on lui « prête » n'existe pas encore (« Bind mount failed ») :
 # on les crée donc à l'avance, et on te les attribue.
-mkdir -p "$DOSSIER/donnees/chrome" "$DOSSIER/donnees/portier"
-chown "$PUID:$PGID" "$DOSSIER/donnees" "$DOSSIER/donnees/chrome" "$DOSSIER/donnees/portier" 2>/dev/null
+#  - chrome/Downloads : les téléchargements de Chrome, lus par l'appli
+#    gestion-locative (factures, relevés) ;
+#  - a-deposer : fichiers préparés par gestion-locative, que Claude dépose
+#    sur un site (portail du comptable) avec le pont.
+mkdir -p "$DOSSIER/donnees/chrome/Downloads" "$DOSSIER/donnees/portier" "$DOSSIER/donnees/a-deposer"
+chown "$PUID:$PGID" "$DOSSIER/donnees" "$DOSSIER/donnees/chrome" "$DOSSIER/donnees/chrome/Downloads" \
+  "$DOSSIER/donnees/portier" "$DOSSIER/donnees/a-deposer" 2>/dev/null
 JOURNAL="$DOSSIER/donnees/journal.txt"
 # Numéro de la version du projet installée (écrit après une mise à jour réussie).
 VERSION_INSTALLEE="$DOSSIER/donnees/version.txt"

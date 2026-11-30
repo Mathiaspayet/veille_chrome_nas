@@ -351,6 +351,22 @@ travailler en direct.
   couper **tous** les accès d'un coup : lance la tâche d'arrêt, supprime le
   fichier `donnees/portier/portier.sqlite3`, puis **Exécuter** « Démarrer ».
 
+### Échanger des fichiers avec l'appli gestion-locative
+
+Le pont et l'appli gestion-locative (sur le même NAS) se partagent deux
+dossiers de `donnees/`, créés tout seuls par `chrome-nas.sh` :
+
+| Dossier du NAS | Rôle |
+|---|---|
+| `donnees/chrome/Downloads` | les **téléchargements** de Chrome. Les PDF y sont toujours enregistrés (au lieu d'être affichés), sans question. L'appli gestion-locative les lit (lecture seule) pour y prendre les factures et relevés que Claude a téléchargés. |
+| `donnees/a-deposer` | les fichiers que l'appli **prépare** (point trimestriel du comptable). Le pont les voit, en lecture seule, sous `/app/a-deposer/…` : c'est le chemin à donner à l'outil de dépôt de fichiers. |
+
+Côté gestion-locative, ces deux dossiers sont ajoutés à son fichier compose
+(voir son mode d'emploi `docs/MCP.md`, section « Chrome du NAS »).
+
+Rien n'est jamais envoyé par l'un dans le dossier de l'autre sans que tu
+l'aies demandé à Claude, et tu valides toi-même chaque envoi sur le site.
+
 ---
 
 ## Sécurité : les règles à respecter
@@ -414,7 +430,7 @@ veille_chrome_nas/
 ├── docker-compose.yml        ← décrit les 3 conteneurs (chrome, pont-mcp, portier)
 ├── reglages-chrome/
 │   ├── options-chrome.sh     ← ouvre la « prise » du pont MCP + Chrome en français
-│   ├── politiques.json       ← rouvre la session au démarrage, pas de mot de passe ni de CB enregistrés
+│   ├── politiques.json       ← rouvre la session, pas de mot de passe ni de CB enregistrés, téléchargements rangés
 │   ├── veilleur-chrome.sh    ← relance Chrome tout seul s'il a été fermé
 │   └── relais-cdp.sh         ← rend la prise de pilotage accessible au pont (réseau du projet seulement)
 ├── pont-mcp/
@@ -429,6 +445,8 @@ veille_chrome_nas/
 │   └── requirements.txt      ← bibliothèques Python du portier
 └── donnees/                  ← créé au premier démarrage — privé
     ├── chrome/               ← ton profil Chrome (connexions)
+    │   └── Downloads/        ← téléchargements (lus par gestion-locative)
+    ├── a-deposer/            ← fichiers préparés par gestion-locative, à déposer sur un site
     ├── portier/              ← autorisations données à Claude (empreintes)
     └── journal.txt           ← tout ce que font les tâches
 ```
