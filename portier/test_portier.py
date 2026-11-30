@@ -28,7 +28,9 @@ recu_par_le_pont = []
 
 async def faux_pont(request):
     corps = await request.body()
-    recu_par_le_pont.append({"corps": corps, "entetes": dict(request.headers)})
+    recu_par_le_pont.append({"methode": request.method, "corps": corps, "entetes": dict(request.headers)})
+    if request.method == "DELETE":
+        return Response("", status_code=200)
     if request.method != "POST":
         return Response("", status_code=405)
     message = json.loads(corps)
@@ -265,3 +267,54 @@ def test_pont_injoignable(tmp_path):
         r = appel(c, jetons["access_token"], {"jsonrpc": "2.0", "id": 1, "method": "ping"})
         assert r.status_code == 502 and r.json()["error"] == "pont_injoignable"
 
+
+
+# --------------------------------------------------------------------------- conversations inactives
+
+@pytest.fixture
+def portier_avec_horloge(tmp_path):
+    """Portier dont on règle l'heure à la main (inactivité au bout de 3600 s)."""
+    recu_par_le_pont.clear()
+    instant = [0.0]
+    app = portier.creer_app(UTILISATEUR, MOT_DE_PASSE, str(tmp_path / "base.sqlite3"), "http://pont/mcp",
+                            transport=httpx.ASGITransport(app=PONT), http_local=True, attente_echec=0,
+                            duree_inactivite=3600, intervalle_menage=10_000, horloge=lambda: instant[0])
+    with TestClient(app, base_url="http://nas.test") as c:
+        yield c, app, instant
+
+
+def suppressions_recues():
+    return [r["entetes"].get("mcp-session-id") for r in recu_par_le_pont if r["methode"] == "DELETE"]
+
+
+def test_conversation_inactive_fermee(portier_avec_horloge):
+    c, app, instant = portier_avec_horloge
+    _, jetons = obtenir_jetons(c)
+    appel(c, jetons["access_token"], {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+          **{"Mcp-Protocol-Version": "2025-06-18"})
+    assert "session-1" in app.state.sessions
+    instant[0] = 3700                       # plus d'une heure sans activité
+    assert c.portal.call(app.state.menage) == 1
+    assert suppressions_recues() == ["session-1"]   # le pont a reçu la fermeture
+    assert "session-1" not in app.state.sessions
+
+
+def test_conversation_active_gardee(portier_avec_horloge):
+    c, app, instant = portier_avec_horloge
+    _, jetons = obtenir_jetons(c)
+    appel(c, jetons["access_token"], {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+    instant[0] = 3000
+    appel(c, jetons["access_token"], {"jsonrpc": "2.0", "id": 2, "method": "ping"}, **{"Mcp-Session-Id": "session-1"})
+    instant[0] = 3700                       # 700 s depuis la dernière activité
+    assert c.portal.call(app.state.menage) == 0
+    assert suppressions_recues() == []
+
+
+def test_conversation_fermee_par_claude_n_est_plus_suivie(portier_avec_horloge):
+    c, app, instant = portier_avec_horloge
+    _, jetons = obtenir_jetons(c)
+    appel(c, jetons["access_token"], {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+    c.delete("/mcp", headers={"Authorization": f"Bearer {jetons['access_token']}", "Mcp-Session-Id": "session-1"})
+    assert "session-1" not in app.state.sessions
+    instant[0] = 9999
+    assert c.portal.call(app.state.menage) == 0

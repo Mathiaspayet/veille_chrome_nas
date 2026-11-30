@@ -28,6 +28,9 @@ USER node
 #  --port / --host : écouter sur le port 8931 du réseau du projet ;
 #  --allowed-hosts : noms (avec le port) sous lesquels le portier peut
 #    l'appeler ;
+#  --shared-browser-context : UNE seule connexion à Chrome partagée par
+#    toutes les conversations (sinon chaque conversation garde la sienne
+#    ouverte, et elles s'accumulent) ;
 #  --ignore-roots : ne pas demander de dossier de travail à Claude ;
 #  --no-webmcp : ne pas exposer à Claude des outils fournis par les pages web
 #    elles-mêmes (une page piégée pourrait en profiter) ;
@@ -36,5 +39,6 @@ ENTRYPOINT ["./demarrer-pont.sh"]
 CMD ["--cdp-endpoint", "http://127.0.0.1:9222", \
      "--port", "8931", "--host", "0.0.0.0", \
      "--allowed-hosts", "pont-mcp:8931,localhost:8931,127.0.0.1:8931", \
+     "--shared-browser-context", \
      "--ignore-roots", "--no-webmcp", \
      "--output-dir", "/tmp/pont-mcp"]

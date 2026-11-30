@@ -32,6 +32,7 @@ Seules les empreintes SHA-256 des codes et jetons sont enregistrées.
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import html
 import json
@@ -269,13 +270,59 @@ def page_autoriser(champs, nom_client, hote, local, message=None, statut=200):
 # --------------------------------------------------------------------------- l'application
 
 def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None, http_local=False,
-              attente_echec=1.0):
-    """Construit le portier. « transport » et « http_local » servent aux tests."""
+              attente_echec=1.0, duree_inactivite=3600, intervalle_menage=300, horloge=time.monotonic):
+    """Construit le portier. « transport », « http_local » et « horloge » servent aux tests."""
     registre = Registre(fichier_base)
     client_pont = httpx.AsyncClient(
         transport=transport,
         # Lecture sans limite de durée : le pont peut garder un flux ouvert.
         timeout=httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0))
+
+    # ----- suivi des conversations (« sessions » MCP)
+    # Chaque conversation de Claude ouvre une session dans le pont, qui y
+    # garde de la mémoire (et, sans --shared-browser-context, une connexion à
+    # Chrome) tant qu'elle n'est pas fermée. Claude ne les ferme pas toujours :
+    # le portier ferme lui-même celles qui sont inactives depuis
+    # « duree_inactivite » secondes. Une conversation reprise plus tard reçoit
+    # alors « 404 » et en rouvre simplement une nouvelle (norme MCP).
+    sessions = {}       # identifiant -> {"vue": instant, "version": version du protocole}
+    flux_ouverts = {}   # identifiant -> nombre de réponses en cours de transmission
+
+    def noter_session(sid, version=None):
+        if not sid:
+            return
+        infos = sessions.setdefault(sid, {"vue": horloge(), "version": None})
+        infos["vue"] = horloge()
+        if version:
+            infos["version"] = version
+
+    async def menage():
+        """Ferme dans le pont les conversations inactives ; renvoie leur nombre."""
+        maintenant = horloge()
+        fermees = 0
+        for sid, infos in list(sessions.items()):
+            if flux_ouverts.get(sid) or maintenant - infos["vue"] < duree_inactivite:
+                continue
+            sessions.pop(sid, None)
+            entetes = {"mcp-session-id": sid}
+            if infos["version"]:
+                entetes["mcp-protocol-version"] = infos["version"]
+            try:
+                await client_pont.request("DELETE", url_pont, headers=entetes)
+            except httpx.HTTPError:
+                pass  # pont injoignable : la session disparaîtra avec lui
+            fermees += 1
+        if fermees:
+            print(f"Conversations inactives fermées : {fermees} (encore ouvertes : {len(sessions)}).", flush=True)
+        return fermees
+
+    async def boucle_menage():
+        while True:
+            await asyncio.sleep(intervalle_menage)
+            try:
+                await menage()
+            except Exception as erreur:  # le ménage ne doit jamais arrêter le portier
+                print(f"⚠️ Ménage des conversations : {erreur}", flush=True)
 
     # ----- adresses
 
@@ -524,6 +571,8 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
             return JSONResponse({"error": "outil_bloque"}, status_code=400)
         a_filtrer = isinstance(message, dict) and message.get("method") == "tools/list"
 
+        sid = request.headers.get("mcp-session-id")
+        version = request.headers.get("mcp-protocol-version")
         entetes = {k: v for k in ENTETES_VERS_PONT if (v := request.headers.get(k))}
         entetes["accept-encoding"] = "identity"  # flux transmis tel quel, sans compression
         requete_pont = client_pont.build_request(request.method, url_pont, headers=entetes, content=corps or None)
@@ -534,6 +583,15 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
                                  "error_description": "Le pont MCP ne répond pas : Chrome et le pont sont-ils "
                                                       "démarrés sur le NAS ?"}, status_code=502)
 
+        # Suivi de la conversation : fermée par Claude, inconnue du pont
+        # (404, par ex. après un redémarrage du pont), ou active.
+        sid_session = reponse.headers.get("mcp-session-id") or sid
+        if request.method == "DELETE" or (sid and reponse.status_code == 404):
+            sessions.pop(sid, None)
+            sid_session = None
+        elif reponse.status_code < 400:
+            noter_session(sid_session, version)
+
         sortie = {k: reponse.headers[k] for k in ENTETES_VERS_CLAUDE if k in reponse.headers}
         # Demande au proxy inversé de DSM de ne pas retenir le flux.
         sortie["X-Accel-Buffering"] = "no"
@@ -542,7 +600,24 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
             await reponse.aclose()
             contenu = filtrer_liste_outils(contenu, reponse.headers.get("content-type", ""))
             return Response(contenu, status_code=reponse.status_code, headers=sortie)
-        return StreamingResponse(reponse.aiter_raw(), status_code=reponse.status_code, headers=sortie,
+
+        async def relayer():
+            """Transmet la réponse ; tant qu'elle est en cours, la conversation
+            compte comme active (et l'heure de fin compte comme activité)."""
+            if sid_session:
+                flux_ouverts[sid_session] = flux_ouverts.get(sid_session, 0) + 1
+            try:
+                async for morceau in reponse.aiter_raw():
+                    yield morceau
+            finally:
+                if sid_session:
+                    flux_ouverts[sid_session] -= 1
+                    if flux_ouverts[sid_session] <= 0:
+                        flux_ouverts.pop(sid_session, None)
+                    if sid_session in sessions:
+                        noter_session(sid_session)
+
+        return StreamingResponse(relayer(), status_code=reponse.status_code, headers=sortie,
                                  background=BackgroundTask(reponse.aclose))
 
     # ----- pages simples
@@ -567,7 +642,19 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
         Route("/oauth/autoriser/", autoriser, methods=["GET", "POST"]),
         Route("/oauth/jeton/", jeton, methods=["POST"]),
     ]
-    return Starlette(routes=routes)
+
+    @contextlib.asynccontextmanager
+    async def cycle_de_vie(app):
+        tache = asyncio.create_task(boucle_menage())
+        try:
+            yield
+        finally:
+            tache.cancel()
+
+    app = Starlette(routes=routes, lifespan=cycle_de_vie)
+    app.state.menage = menage
+    app.state.sessions = sessions
+    return app
 
 
 # --------------------------------------------------------------------------- démarrage
@@ -587,6 +674,9 @@ def principal():
         utilisateur, mot_de_passe,
         fichier_base=os.path.join(dossier, "portier.sqlite3"),
         url_pont=os.environ.get("PONT_MCP_URL", "http://127.0.0.1:8931/mcp"),
+        # Fermeture des conversations inactives (en secondes).
+        duree_inactivite=int(os.environ.get("PORTIER_INACTIVITE", "3600")),
+        intervalle_menage=int(os.environ.get("PORTIER_MENAGE", "300")),
     )
     print("✅ Portier du pont MCP en service.", flush=True)
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORTIER_PORT", "8930")),
