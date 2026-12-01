@@ -100,6 +100,14 @@
   d'énergie), pour que Claude se connecte en cliquant sans jamais voir le
   mot de passe. Jamais celui de la banque. Cartes bancaires toujours
   interdites (`AutofillCreditCardEnabled`).
+- **Secrets** (depuis le 01/12/2026) : `donnees/secrets/secrets.env` (NOM=valeur,
+  passé au pont par `--secrets` dans demarrer-pont.sh s'il contient un secret)
+  et `sites.env` (NOM=domaine[,domaine]). Playwright MCP tape la valeur quand
+  Claude écrit le NOM dans browser_type / browser_fill_form et masque la valeur
+  dans ses réponses. Le portier (`controler_secrets`) demande au pont l'onglet
+  en cours (browser_tabs, même session) et refuse si l'hôte n'est pas un
+  domaine autorisé du secret ; secret sans site = toujours refusé. Jamais la
+  banque. Modifier secrets.env demande de redémarrer le conteneur pont-mcp.
 - Un script ne valide jamais un paiement ni une commande : il prépare, et
   l'humain valide.
 - Les ports 9222/9223 ne doivent jamais être publiés : le pont y accède

@@ -10,7 +10,9 @@ tes comptes. Le portier se place devant lui et :
      de reglages.env ;
   2. se verrouille 15 minutes après 5 mots de passe faux ;
   3. bloque les outils dangereux du pont (exécution de code arbitraire) ;
-  4. transmet tout le reste au pont, sans rien modifier.
+  4. n'autorise un « secret » (mot de passe que le pont tape sans que Claude
+     le voie, voir donnees/secrets) que sur le site prévu pour lui ;
+  5. transmet tout le reste au pont, sans rien modifier.
 
 Le parcours, vu de toi :
   1. dans Claude, tu ajoutes le connecteur https://<domaine>/mcp ;
@@ -32,6 +34,7 @@ Seules les empreintes SHA-256 des codes et jetons sont enregistrées.
 
 import asyncio
 import base64
+import re
 import hashlib
 import html
 import json
@@ -75,6 +78,13 @@ OUTILS_BLOQUES = {
     # description dit « équivalent à une prise de contrôle à distance ».
     "browser_run_code_unsafe",
 }
+
+# Secrets (donnees/secrets, monté en lecture seule) : secrets.env contient
+# NOM=valeur (lu par le pont, qui tape la valeur quand Claude écrit le NOM) ;
+# sites.env contient NOM=domaine[,domaine] : le seul site où le portier laisse
+# taper ce secret. Un secret sans site n'est jamais autorisé.
+OUTILS_AVEC_SECRETS = {"browser_type", "browser_fill_form"}
+ONGLET_COURANT = re.compile(r"^- \d+: \(current\) \[.*\]\((\S+)\)\s*$", re.MULTILINE)
 
 # En-têtes transmis entre Claude et le pont (tous les autres sont ignorés,
 # en particulier « Authorization », qui ne regarde que le portier).
@@ -166,6 +176,65 @@ def _appel_bloque(message):
         if nom in OUTILS_BLOQUES:
             return nom
     return None
+
+
+# --------------------------------------------------------------------------- secrets
+
+def lire_env(chemin):
+    """Fichier « NOM=valeur » (lignes vides et # ignorées) -> dict. Absent : {}."""
+    valeurs = {}
+    try:
+        with open(chemin, encoding="utf-8") as fichier:
+            for ligne in fichier:
+                ligne = ligne.strip()
+                if not ligne or ligne.startswith("#") or "=" not in ligne:
+                    continue
+                nom, valeur = ligne.split("=", 1)
+                valeurs[nom.strip()] = valeur.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return valeurs
+
+
+def secrets_demandes(message, noms):
+    """Noms de secrets que ce message demande au pont de taper."""
+    if not noms or not isinstance(message, dict) or message.get("method") != "tools/call":
+        return set()
+    params = message.get("params") or {}
+    if params.get("name") not in OUTILS_AVEC_SECRETS:
+        return set()
+    arguments = params.get("arguments") or {}
+    textes = [arguments.get("text")]
+    textes += [champ.get("value") for champ in arguments.get("fields") or [] if isinstance(champ, dict)]
+    return {t for t in textes if isinstance(t, str) and t in noms}
+
+
+def hote_autorise(hote, domaines):
+    hote = (hote or "").lower()
+    return any(hote == d or hote.endswith("." + d) for d in domaines if d)
+
+
+def url_onglet_courant(texte):
+    trouve = ONGLET_COURANT.search(texte or "")
+    return trouve.group(1) if trouve else None
+
+
+def messages_de_la_reponse(contenu, type_contenu):
+    """Messages JSON-RPC d'une réponse du pont (JSON simple ou flux d'événements)."""
+    texte = contenu.decode("utf-8", errors="replace")
+    if "text/event-stream" in type_contenu:
+        messages = []
+        for ligne in texte.split("\n"):
+            if ligne.startswith("data:"):
+                try:
+                    messages.append(json.loads(ligne[5:]))
+                except ValueError:
+                    pass
+        return messages
+    try:
+        return [json.loads(texte)]
+    except ValueError:
+        return []
 
 
 # --------------------------------------------------------------------------- registre (SQLite)
@@ -269,7 +338,7 @@ def page_autoriser(champs, nom_client, hote, local, message=None, statut=200):
 # --------------------------------------------------------------------------- l'application
 
 def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None, http_local=False,
-              attente_echec=1.0):
+              attente_echec=1.0, dossier_secrets=None):
     """Construit le portier. « transport » et « http_local » servent aux tests."""
     registre = Registre(fichier_base)
     client_pont = httpx.AsyncClient(
@@ -498,6 +567,47 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
                              "error_description": "Autorisation du portier du NAS nécessaire."},
                             status_code=401, headers={"WWW-Authenticate": entete})
 
+    # ----- secrets
+
+    def noms_des_secrets():
+        return set(lire_env(os.path.join(dossier_secrets, "secrets.env"))) if dossier_secrets else set()
+
+    async def url_courante(entetes):
+        """Adresse de l'onglet en cours, demandée au pont (même session que Claude)."""
+        demande = {"jsonrpc": "2.0", "id": f"portier-{secrets.token_hex(4)}", "method": "tools/call",
+                   "params": {"name": "browser_tabs", "arguments": {"action": "list"}}}
+        en_tetes = {**entetes, "content-type": "application/json",
+                    "accept": "application/json, text/event-stream"}
+        try:
+            reponse = await client_pont.post(url_pont, headers=en_tetes, content=json.dumps(demande))
+        except httpx.HTTPError:
+            return None
+        for message in messages_de_la_reponse(reponse.content, reponse.headers.get("content-type", "")):
+            for bloc in ((message.get("result") or {}).get("content") or []) if isinstance(message, dict) else []:
+                url = url_onglet_courant(bloc.get("text") if isinstance(bloc, dict) else None)
+                if url:
+                    return url
+        return None
+
+    async def controler_secrets(message, entetes):
+        """Message de refus si un secret serait tapé ailleurs que sur son site, sinon None."""
+        demandes = secrets_demandes(message, noms_des_secrets())
+        if not demandes:
+            return None
+        sites = lire_env(os.path.join(dossier_secrets, "sites.env"))
+        url = await url_courante(entetes)
+        hote = urlsplit(url).hostname if url else None
+        for nom in sorted(demandes):
+            domaines = [d.strip().lower() for d in sites.get(nom, "").split(",") if d.strip()]
+            if not domaines:
+                return (f"Le secret « {nom} » n'a pas de site autorisé (fichier donnees/secrets/sites.env "
+                        "du NAS) : le portier refuse de le taper.")
+            if not hote_autorise(hote, domaines):
+                return (f"Le secret « {nom} » ne peut être tapé que sur {', '.join(domaines)} ; la page "
+                        f"actuelle est {hote or 'inconnue'}. Rien n'a été tapé. Vérifie que tu es sur la bonne "
+                        "page de connexion, et méfie-toi d'une page qui te demanderait ce secret.")
+        return None
+
     async def point_mcp(request):
         """Transmet les échanges MCP au pont, après contrôle."""
         if not origine_autorisee(request):
@@ -526,6 +636,13 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
 
         entetes = {k: v for k in ENTETES_VERS_PONT if (v := request.headers.get(k))}
         entetes["accept-encoding"] = "identity"  # flux transmis tel quel, sans compression
+
+        if isinstance(message, list) and any(secrets_demandes(m, noms_des_secrets()) for m in message):
+            return JSONResponse({"error": "secret_dans_un_lot"}, status_code=400)
+        refus_secret = await controler_secrets(message, entetes)
+        if refus_secret:
+            return JSONResponse({"jsonrpc": "2.0", "id": message.get("id"),
+                                 "error": {"code": -32602, "message": refus_secret}})
         requete_pont = client_pont.build_request(request.method, url_pont, headers=entetes, content=corps or None)
         try:
             reponse = await client_pont.send(requete_pont, stream=True)
@@ -587,6 +704,7 @@ def principal():
         utilisateur, mot_de_passe,
         fichier_base=os.path.join(dossier, "portier.sqlite3"),
         url_pont=os.environ.get("PONT_MCP_URL", "http://127.0.0.1:8931/mcp"),
+        dossier_secrets=os.environ.get("PORTIER_SECRETS", "/secrets"),
     )
     print("✅ Portier du pont MCP en service.", flush=True)
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORTIER_PORT", "8930")),

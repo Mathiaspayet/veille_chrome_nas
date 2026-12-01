@@ -367,6 +367,31 @@ Côté gestion-locative, ces deux dossiers sont ajoutés à son fichier compose
 Rien n'est jamais envoyé par l'un dans le dossier de l'autre sans que tu
 l'aies demandé à Claude, et tu valides toi-même chaque envoi sur le site.
 
+### Mots de passe tapés par le pont, sans que Claude les voie (« secrets »)
+
+Pour un site dont la session expire vite (le fournisseur d'énergie), Claude
+peut se connecter seul **sans jamais connaître le mot de passe** :
+
+1. Dans File Station, ouvre `donnees/secrets/secrets.env` (créé par
+   `chrome-nas.sh`) avec l'Éditeur de texte, enlève le `#` devant les lignes
+   `EDF_…` et remplace les valeurs par ton adresse et ton mot de passe.
+2. `donnees/secrets/sites.env` indique **le seul site** où chaque secret peut
+   être tapé (`EDF_MOT_DE_PASSE=edf.fr`). Un secret sans site est toujours
+   refusé.
+3. Redémarre le conteneur **pont-mcp** (Container Manager → Conteneur →
+   pont-mcp → Action → Redémarrer) : le pont lit les secrets à son démarrage.
+
+Ensuite, Claude écrit seulement le **nom** (`EDF_MOT_DE_PASSE`) dans le champ ;
+le pont tape la vraie valeur, et la remplace par `<secret>EDF_MOT_DE_PASSE</secret>`
+dans tout ce qu'il renvoie à Claude. Avant de laisser passer, le **portier**
+vérifie que l'onglet est bien sur le site prévu : une page piégée ne peut pas
+faire taper ton mot de passe ailleurs.
+
+À savoir : ces fichiers contiennent le mot de passe **en clair sur le NAS**
+(comme `reglages.env`) ; ils ne vont jamais sur GitHub (`donnees/` est ignoré).
+**Jamais le code de la banque** : elle demande de toute façon une validation
+sur ton téléphone.
+
 ---
 
 ## Sécurité : les règles à respecter
@@ -454,6 +479,7 @@ veille_chrome_nas/
     ├── chrome/               ← ton profil Chrome (connexions)
     │   └── Downloads/        ← téléchargements (lus par gestion-locative)
     ├── a-deposer/            ← fichiers préparés par gestion-locative, à déposer sur un site
+    ├── secrets/              ← secrets.env (mots de passe tapés par le pont) et sites.env (site de chacun)
     ├── portier/              ← autorisations données à Claude (empreintes)
     └── journal.txt           ← tout ce que font les tâches
 ```
