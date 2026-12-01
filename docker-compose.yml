@@ -57,8 +57,9 @@ services:
       #  - options-chrome.sh : ouvre la « prise » du pont MCP (port 9222)
       #    et met Chrome en français, à chaque lancement ;
       #  - politiques.json : rouvre la session précédente au démarrage
-      #    (tu restes connecté), interdit d'enregistrer mots de passe
-      #    et cartes bancaires dans ce Chrome, et range tous les
+      #    (tu restes connecté), interdit d'enregistrer les cartes
+      #    bancaires (les mots de passe : seulement si tu le demandes, pour
+      #    des sites peu sensibles, jamais la banque), et range tous les
       #    téléchargements (PDF compris, sans question) dans
       #    donnees/chrome/Downloads ;
       #  - veilleur-chrome.sh : relance Chrome tout seul s'il a été fermé

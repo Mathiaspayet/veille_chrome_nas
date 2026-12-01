@@ -94,6 +94,12 @@
 - Ne jamais écrire de mot de passe ni d'identifiant de site dans le dépôt.
   L'utilisateur se connecte lui-même dans le Chrome du NAS ; les scripts
   réutilisent ses cookies. `reglages.env` et `donnees/` sont dans `.gitignore`.
+- Depuis le 01/12/2026, le gestionnaire de mots de passe de Chrome est
+  autorisé (`PasswordManagerEnabled`) : Mathias peut y enregistrer LUI-MÊME
+  le mot de passe d'un site peu sensible à session courte (fournisseur
+  d'énergie), pour que Claude se connecte en cliquant sans jamais voir le
+  mot de passe. Jamais celui de la banque. Cartes bancaires toujours
+  interdites (`AutofillCreditCardEnabled`).
 - Un script ne valide jamais un paiement ni une commande : il prépare, et
   l'humain valide.
 - Les ports 9222/9223 ne doivent jamais être publiés : le pont y accède

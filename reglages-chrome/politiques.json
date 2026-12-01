@@ -1,6 +1,6 @@
 {
   "RestoreOnStartup": 1,
-  "PasswordManagerEnabled": false,
+  "PasswordManagerEnabled": true,
   "AutofillCreditCardEnabled": false,
   "DownloadDirectory": "/config/Downloads",
   "PromptForDownloadLocation": false,

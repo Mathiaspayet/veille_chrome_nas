@@ -382,9 +382,16 @@ l'aies demandé à Claude, et tu valides toi-même chaque envoi sur le site.
   le récupère peut se faire passer pour toi sur ces sites : ne le partage
   pas. Il n'est jamais envoyé sur GitHub (voir `.gitignore`), tout comme
   `reglages.env`.
-- Ce Chrome est réglé pour **ne jamais enregistrer de mot de passe ni de carte
-  bancaire** (fichier `reglages-chrome/politiques.json`). Tu restes connecté
-  grâce aux cookies, pas grâce à un mot de passe mémorisé.
+- Ce Chrome est réglé pour **ne jamais enregistrer de carte bancaire**
+  (fichier `reglages-chrome/politiques.json`). Il peut **retenir un mot de
+  passe**, quand tu le lui demandes (« Enregistrer » dans la bulle qui apparaît
+  après une connexion) : à réserver aux sites **peu sensibles** dont la
+  session expire vite, comme le fournisseur d'énergie. Chrome remplit alors
+  le formulaire lui-même et Claude n'a qu'à cliquer sur « Se connecter » :
+  **il ne voit jamais le mot de passe**. Pour la **banque**, réponds toujours
+  « Jamais » : tu t'y connectes toi-même (validation sur ton téléphone).
+  Les mots de passe retenus sont dans `donnees/chrome` (voir le point
+  précédent) ; la liste se gère dans Chrome, page `chrome://password-manager`.
 - **Le paiement, c'est toi.** Claude peut préparer, mais c'est toi qui valides
   les commandes.
 - **Protège ton compte GitHub** avec la double authentification : ce qui
@@ -430,7 +437,7 @@ veille_chrome_nas/
 ├── docker-compose.yml        ← décrit les 3 conteneurs (chrome, pont-mcp, portier)
 ├── reglages-chrome/
 │   ├── options-chrome.sh     ← ouvre la « prise » du pont MCP + Chrome en français
-│   ├── politiques.json       ← rouvre la session, pas de mot de passe ni de CB enregistrés, téléchargements rangés
+│   ├── politiques.json       ← rouvre la session, pas de CB enregistrée, téléchargements rangés
 │   ├── veilleur-chrome.sh    ← relance Chrome tout seul s'il a été fermé
 │   └── relais-cdp.sh         ← rend la prise de pilotage accessible au pont (réseau du projet seulement)
 ├── pont-mcp/
