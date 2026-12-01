@@ -79,6 +79,17 @@
   **didactique** (expliquer les termes techniques simplement). Les commentaires
   du code et les messages affichés par les scripts sont en français.
 
+- **Échange de fichiers avec gestion-locative** (depuis le 30/11/2026) :
+  Playwright MCP branché par CDP (`noDefaults: true`) ne règle PAS les
+  téléchargements : Chrome les enregistre lui-même dans son dossier
+  (politique `DownloadDirectory` = /config/Downloads, PDF téléchargés par
+  `AlwaysOpenPdfExternally`), soit `donnees/chrome/Downloads` sur le NAS,
+  monté en lecture seule dans gestion-locative. Dans l'autre sens, le pont
+  n'accepte de déposer (browser_file_upload) que des fichiers de son dossier
+  de travail `/app` (sans racines MCP, cwd du processus) : `donnees/a-deposer`
+  y est monté en lecture seule (`/app/a-deposer`), gestion-locative y écrit.
+  Ne pas activer `--allow-unrestricted-file-access` (ouvrirait aussi file://).
+
 ## Règles du projet
 - Ne jamais écrire de mot de passe ni d'identifiant de site dans le dépôt.
   L'utilisateur se connecte lui-même dans le Chrome du NAS ; les scripts
