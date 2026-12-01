@@ -37,6 +37,16 @@ else
   echo "Chrome est dans le même réseau que le pont (ancien plan) : connexion directe, sans relais."
 fi
 
+# Secrets : mots de passe que le pont tape à la place de Claude, sans qu'il
+# les voie (Claude écrit le NOM du secret, le pont tape la valeur, et la
+# valeur est masquée dans tout ce qui revient à Claude). Fichier
+# donnees/secrets/secrets.env du NAS ; le portier vérifie le site (sites.env).
+SECRETS="${PONT_SECRETS:-/secrets/secrets.env}"
+if [ -f "$SECRETS" ] && grep -qE '^[A-Za-z_][A-Za-z0-9_]*=' "$SECRETS"; then
+  set -- "$@" --secrets "$SECRETS"
+  echo "Secrets chargés : $(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=' "$SECRETS")."
+fi
+
 node node_modules/@playwright/mcp/cli.js "$@" &
 PONT=$!
 

@@ -110,6 +110,9 @@ services:
       # fichiers de son dossier de travail (/app) : on les y met, en lecture
       # seule (« :ro »). Le dossier est créé par chrome-nas.sh.
       - ./donnees/a-deposer:/app/a-deposer:ro
+      # Secrets (mots de passe que le pont tape sans que Claude les voie),
+      # en lecture seule. Le dossier est créé par chrome-nas.sh.
+      - ./donnees/secrets:/secrets:ro
     labels:
       - "com.centurylinklabs.watchtower.scope=gestion-locative"
 
@@ -137,5 +140,8 @@ services:
       # Les autorisations données à Claude (empreintes des jetons) :
       # elles survivent aux redémarrages.
       - ./donnees/portier:/donnees
+      # Noms des secrets et site autorisé pour chacun (sites.env) : le
+      # portier refuse qu'un secret soit tapé ailleurs que sur son site.
+      - ./donnees/secrets:/secrets:ro
     labels:
       - "com.centurylinklabs.watchtower.scope=gestion-locative"
