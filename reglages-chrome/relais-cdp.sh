@@ -41,9 +41,10 @@ async def tuyau(lecteur, ecrivain):
 
 async def nouveau_client(lecteur_client, ecrivain_client):
     try:
-        lecteur_chrome, ecrivain_chrome = await asyncio.open_connection("127.0.0.1", 9222)
-    except OSError:
-        # Chrome est fermé (le veilleur va le relancer) : on raccroche.
+        lecteur_chrome, ecrivain_chrome = await asyncio.wait_for(
+            asyncio.open_connection("127.0.0.1", 9222), timeout=10)
+    except (OSError, asyncio.TimeoutError):
+        # Chrome est fermé ou figé (le veilleur va le relancer) : on raccroche.
         ecrivain_client.close()
         return
     await asyncio.gather(tuyau(lecteur_client, ecrivain_chrome), tuyau(lecteur_chrome, ecrivain_client))

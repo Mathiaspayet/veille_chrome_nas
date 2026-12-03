@@ -140,16 +140,10 @@ def _erreur(code, description, statut=400):
                         headers={"Cache-Control": "no-store"})
 
 
-def filtrer_liste_outils(contenu, type_contenu):
-    """Retire les outils bloqués de la réponse à « tools/list », qu'elle
-    arrive en JSON simple ou en flux d'événements (text/event-stream)."""
-    def nettoyer(message):
-        resultat = message.get("result") if isinstance(message, dict) else None
-        if isinstance(resultat, dict) and isinstance(resultat.get("tools"), list):
-            resultat["tools"] = [o for o in resultat["tools"]
-                                 if not (isinstance(o, dict) and o.get("name") in OUTILS_BLOQUES)]
-        return message
-
+def retoucher_messages(contenu, type_contenu, retouche):
+    """Applique « retouche » à chaque message JSON-RPC d'une réponse du pont,
+    qu'elle arrive en JSON simple ou en flux d'événements (text/event-stream),
+    et renvoie la réponse modifiée."""
     try:
         texte = contenu.decode("utf-8")
     except UnicodeDecodeError:
@@ -159,15 +153,119 @@ def filtrer_liste_outils(contenu, type_contenu):
         for ligne in texte.split("\n"):
             if ligne.startswith("data:"):
                 try:
-                    ligne = "data: " + json.dumps(nettoyer(json.loads(ligne[5:])), ensure_ascii=False)
+                    ligne = "data: " + json.dumps(retouche(json.loads(ligne[5:])), ensure_ascii=False)
                 except ValueError:
                     pass
             lignes.append(ligne)
         return "\n".join(lignes).encode("utf-8")
     try:
-        return json.dumps(nettoyer(json.loads(texte)), ensure_ascii=False).encode("utf-8")
+        return json.dumps(retouche(json.loads(texte)), ensure_ascii=False).encode("utf-8")
     except ValueError:
         return contenu
+
+
+def filtrer_liste_outils(contenu, type_contenu):
+    """Retire les outils bloqués de la réponse à « tools/list »."""
+    def nettoyer(message):
+        resultat = message.get("result") if isinstance(message, dict) else None
+        if isinstance(resultat, dict) and isinstance(resultat.get("tools"), list):
+            resultat["tools"] = [o for o in resultat["tools"]
+                                 if not (isinstance(o, dict) and o.get("name") in OUTILS_BLOQUES)]
+        return message
+    return retoucher_messages(contenu, type_contenu, nettoyer)
+
+
+def nom_de_l_outil(message):
+    """Nom de l'outil appelé par ce message (« tools/call »), sinon None."""
+    if isinstance(message, dict) and message.get("method") == "tools/call":
+        nom = (message.get("params") or {}).get("name")
+        return nom if isinstance(nom, str) else None
+    return None
+
+
+# --------------------------------------------------------------------------- appels d'outils
+
+def limiter_evaluate(message, delai):
+    """Entoure le script de « browser_evaluate » d'un délai maximum.
+
+    Un script qui attend quelque chose qui n'arrive jamais (une promesse
+    jamais tenue) ne rendait jamais la main : l'outil restait bloqué jusqu'à
+    ce que Claude abandonne (230 s). Enveloppé, il échoue proprement au bout
+    de « delai » secondes. Le script lui-même ne peut pas être arrêté : s'il
+    contient une boucle, elle continue dans la page (le message le dit)."""
+    params = message.get("params") or {}
+    arguments = params.get("arguments")
+    if delai <= 0 or not isinstance(arguments, dict) or not isinstance(arguments.get("function"), str):
+        return message
+    erreur = (f"Délai dépassé : le script n'a pas fini en {delai:g} s, le portier du NAS a rendu la main. "
+              "Attention : s'il contenait une boucle ou des attentes, il peut continuer dans la page. "
+              "Découpe le travail en appels plus courts (par exemple un document à la fois).")
+    # Même règle que le pont : le texte est soit une fonction (appelée avec
+    # l'élément visé, s'il y en a un), soit une simple expression. Les
+    # retours à la ligne protègent d'un commentaire « // » en fin de texte.
+    enveloppe = (
+        "async (element) => { const valeur = (\n" + arguments["function"] + "\n); let minuteur; "
+        "try { return await Promise.race([(async () => typeof valeur === 'function' ? await valeur(element) "
+        ": await valeur)(), new Promise((_, refus) => { minuteur = setTimeout(() => refus(new Error("
+        + json.dumps(erreur, ensure_ascii=False) + f")), {int(delai * 1000)}); }})]); }} finally {{ clearTimeout(minuteur); }} }}")
+    return {**message, "params": {**params, "arguments": {**arguments, "function": enveloppe}}}
+
+
+# Le pont signale « Download is starting » quand une adresse donne un fichier
+# au lieu d'une page : branché sur le Chrome du NAS, il ne voit pas le
+# téléchargement, que Chrome fait pourtant très bien tout seul.
+TELECHARGEMENT_LANCE = (
+    "### Result\nTéléchargement lancé : cette adresse donne un fichier, pas une page. Chrome l'enregistre "
+    "lui-même dans son dossier de téléchargements (donnees/chrome/Downloads sur le NAS, que lit l'appli "
+    "gestion-locative). Ce n'est pas une erreur : l'onglet reste sur la page où il était.")
+
+# Erreurs du pont qui veulent dire que Chrome ne répond plus (figé, fermé,
+# ou en train de redémarrer).
+INDICES_CHROME_MUET = ("retrieving websocket url", "connectOverCDP", "Browser has been closed",
+                       "browser has disconnected", "Target page, context or browser has been closed")
+CONSEIL_CHROME_MUET = (
+    "(Note du portier du NAS) Si Chrome ne répond plus ou vient d'être relancé : son veilleur le relance "
+    "tout seul en 1 à 2 minutes quand il est figé ou fermé. Réessaie ensuite. Si ça dure plus de "
+    "5 minutes : Container Manager → chrome-nas → Action → Redémarrer.")
+
+
+def _texte_du_resultat(resultat):
+    return "\n".join(bloc.get("text", "") for bloc in resultat.get("content") or []
+                     if isinstance(bloc, dict) and bloc.get("type") == "text")
+
+
+def retoucher_resultat_outil(message, nom):
+    """Améliore une réponse d'erreur du pont (voir ci-dessus)."""
+    resultat = message.get("result") if isinstance(message, dict) else None
+    if not isinstance(resultat, dict) or not resultat.get("isError"):
+        return message
+    texte = _texte_du_resultat(resultat)
+    if nom == "browser_navigate" and "Download is starting" in texte:
+        resultat["content"] = [{"type": "text", "text": TELECHARGEMENT_LANCE}]
+        resultat.pop("isError", None)
+    elif any(indice in texte for indice in INDICES_CHROME_MUET):
+        resultat.setdefault("content", []).append({"type": "text", "text": CONSEIL_CHROME_MUET})
+    return message
+
+
+def resume_du_resultat(messages):
+    """« ok » ou « erreur : <première ligne> », pour le journal."""
+    for message in messages:
+        resultat = message.get("result") if isinstance(message, dict) else None
+        if isinstance(resultat, dict):
+            if not resultat.get("isError"):
+                return "ok"
+            lignes = [ligne.strip() for ligne in _texte_du_resultat(resultat).splitlines()]
+            lignes = [ligne for ligne in lignes if ligne and not ligne.startswith("###")]
+            return "erreur : " + (lignes[0][:160] if lignes else "?")
+        if isinstance(message, dict) and isinstance(message.get("error"), dict):
+            return "erreur : " + str(message["error"].get("message", "?"))[:160]
+    return "erreur : réponse illisible"
+
+
+def journaliser_outil(nom, debut, statut):
+    duree = f"{time.monotonic() - debut:.1f}".replace(".", ",")
+    print(f"Outil {nom} : {statut} ({duree} s)", flush=True)
 
 
 def _appel_bloque(message):
@@ -340,8 +438,13 @@ def page_autoriser(champs, nom_client, hote, local, message=None, statut=200):
 
 def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None, http_local=False,
               attente_echec=1.0, dossier_secrets=None, duree_inactivite=3600, intervalle_menage=300,
-              horloge=time.monotonic):
-    """Construit le portier. « transport », « http_local » et « horloge » servent aux tests."""
+              horloge=time.monotonic, delai_evaluate=30, delai_outil=180):
+    """Construit le portier. « transport », « http_local » et « horloge » servent aux tests.
+
+    delai_evaluate : durée maximum (s) d'un script de browser_evaluate ;
+    delai_outil : durée maximum (s) d'un appel d'outil, au-delà de laquelle
+    le portier répond à Claude que le pont ne répond pas (Claude, lui,
+    abandonne au bout de 230 s, sans explication)."""
     registre = Registre(fichier_base)
     client_pont = httpx.AsyncClient(
         transport=transport,
@@ -672,8 +775,12 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
             except (json.JSONDecodeError, UnicodeDecodeError):
                 message = None
 
+        outil = nom_de_l_outil(message)
+        debut = time.monotonic()
+
         bloque = _appel_bloque(message)
         if bloque:
+            journaliser_outil(bloque, debut, "refusé par le portier (outil désactivé)")
             return JSONResponse({"jsonrpc": "2.0", "id": message.get("id"), "error": {
                 "code": -32601,
                 "message": f"L'outil « {bloque} » est désactivé par le portier du NAS, car il permet "
@@ -691,28 +798,22 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
             return JSONResponse({"error": "secret_dans_un_lot"}, status_code=400)
         refus_secret = await controler_secrets(message, entetes)
         if refus_secret:
+            journaliser_outil(outil, debut, "refusé par le portier (secret hors de son site)")
             return JSONResponse({"jsonrpc": "2.0", "id": message.get("id"),
                                  "error": {"code": -32602, "message": refus_secret}})
+        if outil == "browser_evaluate":
+            corps = json.dumps(limiter_evaluate(message, delai_evaluate), ensure_ascii=False).encode("utf-8")
+
         requete_pont = client_pont.build_request(request.method, url_pont, headers=entetes, content=corps or None)
+        if outil:
+            return await appel_d_outil(requete_pont, message, outil, sid, version, debut)
         try:
             reponse = await client_pont.send(requete_pont, stream=True)
         except httpx.HTTPError:
-            return JSONResponse({"error": "pont_injoignable",
-                                 "error_description": "Le pont MCP ne répond pas : Chrome et le pont sont-ils "
-                                                      "démarrés sur le NAS ?"}, status_code=502)
+            return pont_injoignable()
 
-        # Suivi de la conversation : fermée par Claude, inconnue du pont
-        # (404, par ex. après un redémarrage du pont), ou active.
-        sid_session = reponse.headers.get("mcp-session-id") or sid
-        if request.method == "DELETE" or (sid and reponse.status_code == 404):
-            sessions.pop(sid, None)
-            sid_session = None
-        elif reponse.status_code < 400:
-            noter_session(sid_session, version)
-
-        sortie = {k: reponse.headers[k] for k in ENTETES_VERS_CLAUDE if k in reponse.headers}
-        # Demande au proxy inversé de DSM de ne pas retenir le flux.
-        sortie["X-Accel-Buffering"] = "no"
+        sid_session = suivre_la_conversation(request.method, sid, version, reponse)
+        sortie = entetes_pour_claude(reponse)
         if a_filtrer:
             contenu = await reponse.aread()
             await reponse.aclose()
@@ -737,6 +838,68 @@ def creer_app(utilisateur, mot_de_passe, fichier_base, url_pont, transport=None,
 
         return StreamingResponse(relayer(), status_code=reponse.status_code, headers=sortie,
                                  background=BackgroundTask(reponse.aclose))
+
+    def pont_injoignable():
+        return JSONResponse({"error": "pont_injoignable",
+                             "error_description": "Le pont MCP ne répond pas : Chrome et le pont sont-ils "
+                                                  "démarrés sur le NAS ?"}, status_code=502)
+
+    def suivre_la_conversation(methode, sid, version, reponse):
+        """Suivi de la conversation : fermée par Claude, inconnue du pont
+        (404, par ex. après un redémarrage du pont), ou active. Renvoie son
+        identifiant si elle reste suivie."""
+        sid_session = reponse.headers.get("mcp-session-id") or sid
+        if methode == "DELETE" or (sid and reponse.status_code == 404):
+            sessions.pop(sid, None)
+            return None
+        if reponse.status_code < 400:
+            noter_session(sid_session, version)
+            return sid_session
+        return None
+
+    def entetes_pour_claude(reponse):
+        sortie = {k: reponse.headers[k] for k in ENTETES_VERS_CLAUDE if k in reponse.headers}
+        # Demande au proxy inversé de DSM de ne pas retenir le flux.
+        sortie["X-Accel-Buffering"] = "no"
+        return sortie
+
+    async def appel_d_outil(requete_pont, message, outil, sid, version, debut):
+        """Un appel d'outil (cliquer, lire une page…) : la réponse du pont est
+        lue en entier, dans la limite de « delai_outil » secondes, puis
+        retouchée (voir retoucher_resultat_outil) et notée au journal."""
+        reponse = None
+
+        async def lire():
+            nonlocal reponse
+            reponse = await client_pont.send(requete_pont, stream=True)
+            return await reponse.aread()
+
+        try:
+            contenu = await asyncio.wait_for(lire(), timeout=delai_outil)
+        except asyncio.TimeoutError:
+            if reponse is not None:
+                await reponse.aclose()
+            journaliser_outil(outil, debut, f"erreur : pas de réponse du pont en {delai_outil:g} s")
+            return JSONResponse({"jsonrpc": "2.0", "id": message.get("id"), "result": {"isError": True, "content": [
+                {"type": "text", "text": f"### Error\nLe pont n'a pas répondu en {delai_outil:g} s : Chrome est "
+                                         "peut-être figé, ou la page bloquée."},
+                {"type": "text", "text": CONSEIL_CHROME_MUET}]}})
+        except httpx.HTTPError:
+            if reponse is not None:
+                await reponse.aclose()
+            journaliser_outil(outil, debut, "erreur : pont injoignable")
+            return pont_injoignable()
+        await reponse.aclose()
+
+        suivre_la_conversation("POST", sid, version, reponse)
+        type_contenu = reponse.headers.get("content-type", "")
+        if reponse.status_code == 200:
+            contenu = retoucher_messages(contenu, type_contenu, lambda m: retoucher_resultat_outil(m, outil))
+            statut = resume_du_resultat(messages_de_la_reponse(contenu, type_contenu))
+        else:
+            statut = f"erreur : le pont a répondu {reponse.status_code}"
+        journaliser_outil(outil, debut, statut)
+        return Response(contenu, status_code=reponse.status_code, headers=entetes_pour_claude(reponse))
 
     # ----- pages simples
 
@@ -793,6 +956,9 @@ def principal():
         fichier_base=os.path.join(dossier, "portier.sqlite3"),
         url_pont=os.environ.get("PONT_MCP_URL", "http://127.0.0.1:8931/mcp"),
         dossier_secrets=os.environ.get("PORTIER_SECRETS", "/secrets"),
+        # Durées maximum (en secondes) d'un script browser_evaluate et d'un appel d'outil.
+        delai_evaluate=float(os.environ.get("PORTIER_DELAI_EVALUATE", "30")),
+        delai_outil=float(os.environ.get("PORTIER_DELAI_OUTIL", "180")),
         # Fermeture des conversations inactives (en secondes).
         duree_inactivite=int(os.environ.get("PORTIER_INACTIVITE", "3600")),
         intervalle_menage=int(os.environ.get("PORTIER_MENAGE", "300")),

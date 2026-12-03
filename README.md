@@ -185,15 +185,16 @@ plus bas.
 | Utiliser Chrome | `https://IP-DU-NAS:3001` depuis un PC de la maison |
 | Redémarrer Chrome | **Container Manager → Conteneur → `chrome-nas` → Action → Redémarrer**. Sans conséquence pour le pont et le portier : Claude retrouve Chrome dès qu'il est prêt. |
 | Rouvrir Chrome si j'ai fermé sa fenêtre | Rien à faire : le **veilleur** le relance tout seul en moins d'une minute (sa croix ✕ en haut à droite ferme Chrome en entier) |
+| Débloquer Chrome s'il est figé | Rien à faire, normalement : le **veilleur** s'en aperçoit (Chrome ne répond plus), l'arrête de force et le relance, avec ses onglets, en 1 à 2 minutes. S'il n'y arrive pas : **Container Manager → `chrome-nas` → Action → Redémarrer** |
 | Mettre à jour Chrome, le pont et le portier | Rien à faire : ton Watchtower (portée `gestion-locative`) vérifie toutes les 5 minutes et installe les nouvelles versions. Celles du pont et du portier sont fabriquées par GitHub à chaque modification du projet. |
 | Mettre à jour les fichiers du projet (réglages de Chrome, télécommande…) | **Exécuter** la tâche « Mettre à jour le projet » quand Claude te le signale (sans risque si rien n'a changé) |
 | Changer le mot de passe d'accès | Modifie `reglages.env`, puis **Exécuter** la tâche « Démarrer » |
 | Arrêter Chrome et le pont (libérer la mémoire) | Crée une tâche avec `bash /volume1/docker/veille_chrome_nas/chrome-nas.sh arreter` |
 | Savoir ce qui s'est passé | Ouvre `donnees/journal.txt` avec l'Éditeur de texte |
 
-- Après un redémarrage, Chrome affiche parfois **« Restaurer les pages ? »** :
-  c'est normal, tu peux cliquer sur **Restaurer** ou fermer la bulle. Tes
-  connexions sont conservées.
+- Après un redémarrage (même brutal), Chrome rouvre tout seul ses
+  onglets. Tes connexions sont conservées. S'il affiche quand même
+  **« Restaurer les pages ? »**, clique sur **Restaurer**.
 - Après un redémarrage du NAS, Chrome se relance tout seul.
 - Le portier ferme les conversations avec Claude **inactives depuis une
   heure**, pour que le pont ne garde pas de mémoire inutilement. Si tu
@@ -370,6 +371,47 @@ Côté gestion-locative, ces deux dossiers sont ajoutés à son fichier compose
 Rien n'est jamais envoyé par l'un dans le dossier de l'autre sans que tu
 l'aies demandé à Claude, et tu valides toi-même chaque envoi sur le site.
 
+Quand Claude ouvre l'adresse d'un fichier (un relevé, une facture),
+Chrome le télécharge dans `donnees/chrome/Downloads` et l'onglet reste
+sur sa page : le portier le dit clairement à Claude (« Téléchargement
+lancé »), au lieu de l'erreur « Download is starting » d'avant.
+
+Sur quelques sites, Chrome accepte aussi **plusieurs téléchargements
+d'affilée** sans demander (bouton « tout télécharger », plusieurs relevés
+à la suite) : Banque Populaire, Google Drive et l'appli gestion-locative
+(`gl.bignasmathias.synology.me`). Pour en ajouter un : demande-le à
+Claude (c'est la liste `AutomaticDownloadsAllowedForUrls` du fichier
+`reglages-chrome/politiques.json`), puis **Exécuter** la tâche « Mettre
+à jour le projet ».
+
+### Quand Chrome se fige : les protections (depuis l'incident du 02/12/2026)
+
+Le 02/12/2026, Chrome s'est figé pendant que Claude récupérait des relevés
+de banque : la fenêtre était toujours ouverte, mais Chrome ne répondait
+plus. Tout est resté bloqué jusqu'à un redémarrage à la main. Depuis :
+
+| Protection | Ce qu'elle fait |
+|---|---|
+| **Veilleur de Chrome** (conteneur `chrome-nas`) | Toutes les 20 secondes, il vérifie que Chrome est ouvert **et qu'il répond**. Après 3 vérifications ratées de suite (30 à 50 secondes), il l'arrête de force et le relance, avec ses onglets. Ce qui attendait Chrome s'arrête alors par une erreur, au lieu de rester bloqué. Il ne le fait pas plus de 3 fois par heure (ensuite, il te demande de redémarrer `chrome-nas`). Il relance aussi le relais (port 9223) s'il ne répond plus. |
+| **Délai des scripts** (portier) | Un script lancé par Claude dans une page (outil `browser_evaluate`) a **30 secondes** au plus pour finir. Au-delà, Claude reçoit « Délai dépassé » et peut continuer avec d'autres actions. Conseil donné à Claude : un document à la fois plutôt qu'une longue boucle. |
+| **Délai de chaque action** (portier) | Toute action (cliquer, ouvrir une page…) a **3 minutes** au plus : Claude reçoit ensuite une erreur claire au lieu d'attendre sans fin. Quand une erreur veut dire « Chrome ne répond plus », le portier ajoute ce qu'il faut faire. |
+| **Boîtes de dialogue** (pont) | Une alerte ou une question d'un site (« Votre session va expirer ») est notée dans le journal de `pont-mcp`. Claude y répond normalement ; si personne ne le fait pendant 1 minute, le pont la ferme avec **« Annuler »** (jamais « OK » : rien n'est validé à ta place). |
+| **Démarrage du pont** | Le pont attend que Chrome **réponde** (jusqu'à 2 minutes, avec des messages clairs) avant de se brancher. |
+
+Où lire ce qui s'est passé : **Container Manager → Conteneur →** (nom) **→ Journal** :
+
+- `chrome-nas` : les messages du veilleur (lignes `veilleur-chrome`). Quand
+  il arrête un Chrome figé, il recopie juste avant les dernières lignes du
+  journal de Chrome (lignes `[chrome]`) ;
+- `portier-mcp` : une ligne par action de Claude, avec sa durée et son
+  résultat (`Outil browser_click : ok (0,4 s)`) ;
+- `pont-mcp` : le démarrage du pont et les boîtes de dialogue.
+
+Le journal complet de Chrome est dans `donnees/chrome/journaux-chrome` :
+un fichier par lancement (les 5 derniers), `chrome-actuel.log` étant celui
+en cours. Il est très bavard : c'est surtout utile pour comprendre un
+plantage avec l'aide de Claude.
+
 ### Mots de passe tapés par le pont, sans que Claude les voie (« secrets »)
 
 Pour un site dont la session expire vite (le fournisseur d'énergie), Claude
@@ -448,7 +490,10 @@ Commence toujours par lire la fin de **`donnees/journal.txt`**.
 | `❌ Action inconnue « robot »` | Le robot a été retiré du projet (on passe par le pont MCP) : supprime la tâche « Chrome NAS – Test robot » du Planificateur. |
 | Claude : « Couldn't reach the MCP server » | L'adresse doit commencer par `https://` et finir par `/mcp`. Ouvre-la sans `/mcp` dans un navigateur : tu dois voir « Portier du pont MCP ». Sinon, vérifie la règle de proxy inversé (destination **HTTP**, `127.0.0.1`, `8930`). |
 | Page d'autorisation : « Trop d'essais ratés » | Le portier est verrouillé 15 minutes après 5 mots de passe faux. Attends, puis réessaie. |
-| Claude : `ECONNREFUSED 127.0.0.1:9222` | Chrome était fermé : le veilleur le relance en moins d'une minute, redemande à Claude. Si ça dure, regarde **Container Manager → `chrome-nas` → Journal** (lignes `veilleur-chrome`) ou redémarre `chrome-nas`. |
+| Claude : `ECONNREFUSED 127.0.0.1:9222` ou `retrieving websocket url` | Chrome était fermé ou figé : le veilleur le relance en 1 à 2 minutes, redemande à Claude. Si ça dure, regarde **Container Manager → `chrome-nas` → Journal** (lignes `veilleur-chrome`) ou redémarre `chrome-nas`. |
+| Claude : « Délai dépassé : le script n'a pas fini en 30 s » | Le script de Claude était trop long (ou attendait quelque chose qui n'arrive pas). Demande-lui de découper le travail (un document à la fois). |
+| Claude : « Le pont n'a pas répondu en 180 s » | Chrome était sans doute figé : le veilleur le relance. Réessaie 2 minutes plus tard. |
+| Journal de `chrome-nas` : `⚠️ … je n'insiste pas` | Chrome s'est figé 3 fois en une heure : redémarre `chrome-nas` (**Action → Redémarrer**), puis regarde avec Claude les fichiers de `donnees/chrome/journaux-chrome`. |
 | Claude : « pont_injoignable » | **Container Manager → Conteneur** : `pont-mcp` et `chrome-nas` doivent être en cours d'exécution. Sinon, **Exécuter** « Démarrer ». |
 | `❌ Impossible de télécharger « pont-mcp »` (ou portier) | Internet était peut-être coupé : relance « Démarrer » plus tard. Si ça persiste, vérifie que les images sont publiques (pont MCP, point 1). |
 | Le port 3001 est déjà utilisé | Change `PORT_CHROME` dans `reglages.env` (par exemple 3005), relance « Démarrer » et utilise ce numéro dans l'adresse. |
@@ -464,23 +509,25 @@ veille_chrome_nas/
 ├── reglages-exemple.env      ← modèle de réglages, à renommer en reglages.env
 ├── docker-compose.yml        ← décrit les 3 conteneurs (chrome, pont-mcp, portier)
 ├── reglages-chrome/
-│   ├── options-chrome.sh     ← ouvre la « prise » du pont MCP + Chrome en français
-│   ├── politiques.json       ← rouvre la session, pas de CB enregistrée, téléchargements rangés
-│   ├── veilleur-chrome.sh    ← relance Chrome tout seul s'il a été fermé
+│   ├── options-chrome.sh     ← ouvre la « prise » du pont MCP, Chrome en français, journal de Chrome
+│   ├── politiques.json       ← rouvre la session, pas de CB enregistrée, téléchargements rangés (plusieurs à la suite sur quelques sites)
+│   ├── veilleur-chrome.sh    ← relance Chrome tout seul s'il a été fermé ou s'il est figé
 │   └── relais-cdp.sh         ← rend la prise de pilotage accessible au pont (réseau du projet seulement)
 ├── pont-mcp/
 │   ├── Dockerfile            ← recette du pont (Playwright MCP, version fixée)
-│   ├── demarrer-pont.sh      ← démarrage du pont
+│   ├── demarrer-pont.sh      ← démarrage du pont (attend que Chrome réponde)
 │   ├── relais-cdp.js         ← relais vers la prise de pilotage de Chrome
+│   ├── surveiller-dialogues.js ← note les boîtes de dialogue, ferme celles oubliées
 │   └── package.json …        ← version exacte de Playwright MCP
 ├── portier/
 │   ├── Dockerfile            ← recette du portier
-│   ├── portier.py            ← connexion OAuth, verrouillage, filtre des outils
+│   ├── portier.py            ← connexion OAuth, verrouillage, filtre des outils, délais, journal des actions
 │   ├── test_portier.py       ← tests automatiques du portier
 │   └── requirements.txt      ← bibliothèques Python du portier
 └── donnees/                  ← créé au premier démarrage — privé
     ├── chrome/               ← ton profil Chrome (connexions)
-    │   └── Downloads/        ← téléchargements (lus par gestion-locative)
+    │   ├── Downloads/        ← téléchargements (lus par gestion-locative)
+    │   └── journaux-chrome/  ← journal de Chrome, un fichier par lancement
     ├── a-deposer/            ← fichiers préparés par gestion-locative, à déposer sur un site
     ├── secrets/              ← secrets.env (mots de passe tapés par le pont) et sites.env (site de chacun)
     ├── portier/              ← autorisations données à Claude (empreintes)

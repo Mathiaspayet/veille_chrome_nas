@@ -54,16 +54,19 @@ services:
       # sur le disque du NAS. Il survit aux redémarrages.
       - ./donnees/chrome:/config
       # Nos réglages de Chrome (« :ro » = en lecture seule) :
-      #  - options-chrome.sh : ouvre la « prise » du pont MCP (port 9222)
-      #    et met Chrome en français, à chaque lancement ;
+      #  - options-chrome.sh : ouvre la « prise » du pont MCP (port 9222),
+      #    met Chrome en français et lui fait écrire son journal dans
+      #    donnees/chrome/journaux-chrome, à chaque lancement ;
       #  - politiques.json : rouvre la session précédente au démarrage
       #    (tu restes connecté), interdit d'enregistrer les cartes
       #    bancaires (les mots de passe : seulement si tu le demandes, pour
-      #    des sites peu sensibles, jamais la banque), et range tous les
+      #    des sites peu sensibles, jamais la banque), range tous les
       #    téléchargements (PDF compris, sans question) dans
-      #    donnees/chrome/Downloads ;
-      #  - veilleur-chrome.sh : relance Chrome tout seul s'il a été fermé
-      #    (sinon le pont MCP ne peut plus le piloter) ;
+      #    donnees/chrome/Downloads, et autorise les téléchargements
+      #    multiples sans question sur quelques sites (banque, Drive,
+      #    appli gestion-locative) ;
+      #  - veilleur-chrome.sh : relance Chrome tout seul s'il a été fermé,
+      #    ou s'il est figé (il ne répond plus au pont MCP) ;
       #  - relais-cdp.sh : rend la prise de pilotage accessible au pont MCP
       #    (port 9223, sur le réseau du projet uniquement, jamais publié).
       - ./reglages-chrome/options-chrome.sh:/etc/chromium.d/zz-veille-chrome-nas:ro
@@ -87,6 +90,10 @@ services:
       # suivi-prix-essence). Ne pas la changer : c'est ce qui fait que
       # Chrome est mis à jour automatiquement, sans second Watchtower.
       - "com.centurylinklabs.watchtower.scope=gestion-locative"
+      # Empreinte des fichiers de reglages-chrome (calculée par
+      # chrome-nas.sh) : quand l'un d'eux change, Docker recrée le
+      # conteneur, et Chrome repart avec les nouveaux réglages.
+      - "veille-chrome-nas.reglages=${EMPREINTE_REGLAGES_CHROME:-}"
 
   # Les images du pont et du portier sont fabriquées par GitHub (voir
   # .github/workflows/images.yml) à chaque modification du projet, puis

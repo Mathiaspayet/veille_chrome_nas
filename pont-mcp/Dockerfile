@@ -16,9 +16,9 @@ COPY package.json package-lock.json ./
 # Version exacte de Playwright MCP, fixée dans package-lock.json.
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-# Script de démarrage et relais CDP.
+# Script de démarrage, relais CDP et surveillance des boîtes de dialogue.
 COPY --chmod=755 demarrer-pont.sh ./
-COPY relais-cdp.js ./
+COPY relais-cdp.js surveiller-dialogues.js ./
 
 # Le pont tourne avec un utilisateur ordinaire, pas en « root ».
 USER node
@@ -34,11 +34,15 @@ USER node
 #  --ignore-roots : ne pas demander de dossier de travail à Claude ;
 #  --no-webmcp : ne pas exposer à Claude des outils fournis par les pages web
 #    elles-mêmes (une page piégée pourrait en profiter) ;
-#  --output-dir : fichiers temporaires (captures, instantanés) dans /tmp.
+#  --output-dir : fichiers temporaires (captures, instantanés) dans /tmp ;
+#  --init-page : module exécuté pour chaque onglet pris en main : il note
+#    les boîtes de dialogue au journal et ferme (« Annuler ») celles
+#    restées ouvertes plus d'une minute.
 ENTRYPOINT ["./demarrer-pont.sh"]
 CMD ["--cdp-endpoint", "http://127.0.0.1:9222", \
      "--port", "8931", "--host", "0.0.0.0", \
      "--allowed-hosts", "pont-mcp:8931,localhost:8931,127.0.0.1:8931", \
      "--shared-browser-context", \
      "--ignore-roots", "--no-webmcp", \
-     "--output-dir", "/tmp/pont-mcp"]
+     "--output-dir", "/tmp/pont-mcp", \
+     "--init-page", "/app/surveiller-dialogues.js"]

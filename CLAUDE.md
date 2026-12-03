@@ -170,3 +170,46 @@
   demarrer`, puis le parcours OAuth + appels MCP à travers le portier
   (127.0.0.1:8930) : enregistrement, autorisation, jeton, initialize,
   tools/list, browser_navigate.
+- **Chrome figé** (incident du 02/12/2026 : boucle browser_evaluate sur 11
+  relevés Banque Populaire, puis plus rien ; prise 9222 ouverte mais muette,
+  veilleur aveugle). Remèdes (03/12/2026) :
+  - veilleur : `curl -m 5 /json/version` toutes les 20 s ; 3 échecs de suite
+    → `pkill -9` puis relance (3 fois par heure au plus), après avoir recopié
+    la fin du journal de Chrome. Relais 9223 muet 3 fois → `s6-svc -k` (un
+    processus figé/STOP ignore le SIGTERM de `s6-svc -r` : constaté).
+  - Après un arrêt brutal (kill -9, mais aussi `docker stop`/recréation),
+    `exit_type` vaut `Crashed` dans `Default/Preferences` : Chrome affiche
+    « Restaurer les pages ? » ET n'enregistre plus la session tant que
+    personne n'a répondu (onglets perdus au plantage suivant : constaté).
+    options-chrome.sh remet `Normal` avant chaque lancement.
+  - Le lanceur de l'image (wrapped-chromium) jette stdout/stderr :
+    `--enable-logging=stderr` est inutile ; options-chrome.sh écrit un
+    fichier par lancement dans /config/journaux-chrome (5 gardés).
+  - Le serveur HTTP de la prise de Chrome ne répond PAS en HTTP/1.0 (curl
+    -0 → rien) : demarrer-pont.sh (sans curl) envoie du HTTP/1.1 +
+    `Connection: close`.
+  - Playwright MCP 0.0.86 n'a pas de file d'attente (appels concurrents) ;
+    il a ses propres délais (callTool 30 s pour un snapshot, navigation
+    60 s), mais pas pour un `browser_evaluate` dont la promesse ne finit
+    jamais. Le portier enveloppe donc le script dans un Promise.race
+    (PORTIER_DELAI_EVALUATE, 30 s) et limite chaque tools/call
+    (PORTIER_DELAI_OUTIL, 180 s, avant les ~230 s de claude.ai). Les
+    réponses de tools/call sont lues en entier (plus en flux) pour être
+    retouchées : « Download is starting » de browser_navigate → succès
+    (Chrome télécharge seul) ; erreur « Chrome muet » → conseil ajouté ;
+    une ligne `Outil … : ok/erreur (durée)` au journal du portier.
+  - Boîtes de dialogue : déjà gérées par le pont (état modal, les autres
+    outils répondent tout de suite). `--init-page
+    /app/surveiller-dialogues.js` les note au journal et fait `dismiss()`
+    au bout de 60 s (jamais accept).
+  - `docker compose up -d` ne recrée PAS un conteneur dont seul le contenu
+    d'un fichier monté a changé : chrome-nas.sh calcule une empreinte de
+    reglages-chrome/ (étiquette `veille-chrome-nas.reglages`), donc
+    « Mettre à jour le projet » recrée chrome-nas quand ces fichiers
+    changent (et seulement alors).
+  - `AutomaticDownloadsAllowedForUrls` (politiques.json) : banquepopulaire,
+    Drive, gl.bignasmathias.synology.me.
+- Fabriquer les images dans le bac à sable de Claude échoue (certificat du
+  proxy pour npm/pip) : pour tester, poser les fichiers modifiés sur les
+  images publiées (`FROM ghcr.io/…:latest` + COPY), et neutraliser `pull`
+  de chrome-nas.sh (petit faux `docker` en tête du PATH).
