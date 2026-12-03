@@ -57,8 +57,11 @@ services:
       #  - options-chrome.sh : ouvre la « prise » du pont MCP (port 9222)
       #    et met Chrome en français, à chaque lancement ;
       #  - politiques.json : rouvre la session précédente au démarrage
-      #    (tu restes connecté) et interdit d'enregistrer mots de passe
-      #    et cartes bancaires dans ce Chrome ;
+      #    (tu restes connecté), interdit d'enregistrer les cartes
+      #    bancaires (les mots de passe : seulement si tu le demandes, pour
+      #    des sites peu sensibles, jamais la banque), et range tous les
+      #    téléchargements (PDF compris, sans question) dans
+      #    donnees/chrome/Downloads ;
       #  - veilleur-chrome.sh : relance Chrome tout seul s'il a été fermé
       #    (sinon le pont MCP ne peut plus le piloter) ;
       #  - relais-cdp.sh : rend la prise de pilotage accessible au pont MCP
@@ -101,6 +104,15 @@ services:
     depends_on:
       - chrome
     restart: unless-stopped
+    volumes:
+      # Fichiers à déposer sur un site (ex. portail du comptable), préparés
+      # par l'appli gestion-locative. Le pont n'accepte de déposer que des
+      # fichiers de son dossier de travail (/app) : on les y met, en lecture
+      # seule (« :ro »). Le dossier est créé par chrome-nas.sh.
+      - ./donnees/a-deposer:/app/a-deposer:ro
+      # Secrets (mots de passe que le pont tape sans que Claude les voie),
+      # en lecture seule. Le dossier est créé par chrome-nas.sh.
+      - ./donnees/secrets:/secrets:ro
     labels:
       - "com.centurylinklabs.watchtower.scope=gestion-locative"
 
@@ -128,5 +140,8 @@ services:
       # Les autorisations données à Claude (empreintes des jetons) :
       # elles survivent aux redémarrages.
       - ./donnees/portier:/donnees
+      # Noms des secrets et site autorisé pour chacun (sites.env) : le
+      # portier refuse qu'un secret soit tapé ailleurs que sur son site.
+      - ./donnees/secrets:/secrets:ro
     labels:
       - "com.centurylinklabs.watchtower.scope=gestion-locative"

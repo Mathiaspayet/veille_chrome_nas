@@ -24,6 +24,8 @@ RETOUR = "https://claude.ai/api/mcp/auth_callback"
 OUTILS = [{"name": "browser_navigate"}, {"name": "browser_run_code_unsafe"}, {"name": "browser_click"}]
 
 recu_par_le_pont = []
+# Adresse de l'onglet en cours, renvoyée par le faux pont à « browser_tabs ».
+onglet = {"url": "https://espace-client.edf.fr/sso/XUI/#login"}
 
 
 async def faux_pont(request):
@@ -35,6 +37,13 @@ async def faux_pont(request):
         return Response("", status_code=405)
     message = json.loads(corps)
     entetes = {"mcp-session-id": "session-1"}
+    params = message.get("params") or {}
+    if message.get("method") == "tools/call" and params.get("name") == "browser_tabs":
+        texte = (f"### Result\n- 0: [Accueil](https://start.duckduckgo.com/)\n"
+                 f"- 1: (current) [Connexion (espace client)]({onglet['url']})")
+        resultat = {"jsonrpc": "2.0", "id": message["id"], "result": {"content": [{"type": "text", "text": texte}]}}
+        return Response(f"event: message\ndata: {json.dumps(resultat)}\n\n", media_type="text/event-stream",
+                        headers=entetes)
     if message.get("method") == "tools/list":
         resultat = {"jsonrpc": "2.0", "id": message["id"], "result": {"tools": OUTILS}}
         if message.get("params", {}).get("format") == "sse":
@@ -51,8 +60,15 @@ PONT = Starlette(routes=[Route("/mcp", faux_pont, methods=["GET", "POST", "DELET
 @pytest.fixture
 def client(tmp_path):
     recu_par_le_pont.clear()
+    onglet["url"] = "https://espace-client.edf.fr/sso/XUI/#login"
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir()
+    (secrets_dir / "secrets.env").write_text(
+        "# commentaire\nEDF_MOT_DE_PASSE=vrai-mot-de-passe\nSANS_SITE=valeur\n", encoding="utf-8")
+    (secrets_dir / "sites.env").write_text("EDF_MOT_DE_PASSE=edf.fr\n", encoding="utf-8")
     app = portier.creer_app(UTILISATEUR, MOT_DE_PASSE, str(tmp_path / "base.sqlite3"), "http://pont/mcp",
-                            transport=httpx.ASGITransport(app=PONT), http_local=True, attente_echec=0)
+                            transport=httpx.ASGITransport(app=PONT), http_local=True, attente_echec=0,
+                            dossier_secrets=str(secrets_dir))
     with TestClient(app, base_url="http://nas.test") as c:
         yield c
 
@@ -318,3 +334,62 @@ def test_conversation_fermee_par_claude_n_est_plus_suivie(portier_avec_horloge):
     assert "session-1" not in app.state.sessions
     instant[0] = 9999
     assert c.portal.call(app.state.menage) == 0
+
+
+# --------------------------------------------------------------------------- secrets
+
+def taper(client, jeton, texte, outil="browser_type"):
+    arguments = ({"target": "e1", "text": texte} if outil == "browser_type"
+                 else {"fields": [{"name": "Mot de passe", "type": "textbox", "target": "e1", "value": texte}]})
+    return appel(client, jeton, {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                 "params": {"name": outil, "arguments": arguments}},
+                 **{"Mcp-Session-Id": "session-1"})
+
+
+def outils_recus():
+    return [json.loads(r["corps"]).get("params", {}).get("name") for r in recu_par_le_pont if r["corps"]]
+
+
+@pytest.mark.parametrize("outil", ["browser_type", "browser_fill_form"])
+def test_secret_tape_sur_son_site(client, outil):
+    _, jetons = obtenir_jetons(client)
+    r = taper(client, jetons["access_token"], "EDF_MOT_DE_PASSE", outil)
+    assert r.status_code == 200 and "error" not in r.json()
+    assert outils_recus()[-2:] == ["browser_tabs", outil]      # vérification, puis frappe
+    verification = recu_par_le_pont[-2]["entetes"]
+    assert verification["mcp-session-id"] == "session-1"        # même session que Claude
+    assert "authorization" not in verification
+
+
+def test_secret_refuse_sur_un_autre_site(client):
+    _, jetons = obtenir_jetons(client)
+    for url in ("https://edf.fr.pirate.example/connexion", "https://pirate-edf.fr/", "about:blank"):
+        onglet["url"] = url
+        avant = len(recu_par_le_pont)
+        r = taper(client, jetons["access_token"], "EDF_MOT_DE_PASSE")
+        assert r.json()["error"]["code"] == -32602, url
+        assert "Rien n'a été tapé" in r.json()["error"]["message"]
+        assert outils_recus()[avant:] == ["browser_tabs"]        # rien n'a été tapé
+
+
+def test_secret_sans_site_toujours_refuse(client):
+    _, jetons = obtenir_jetons(client)
+    r = taper(client, jetons["access_token"], "SANS_SITE")
+    assert "pas de site autorisé" in r.json()["error"]["message"]
+    assert "browser_type" not in outils_recus()
+
+
+def test_texte_ordinaire_sans_controle(client):
+    _, jetons = obtenir_jetons(client)
+    r = taper(client, jetons["access_token"], "facture novembre")
+    assert r.status_code == 200 and "error" not in r.json()
+    assert outils_recus()[-1:] == ["browser_type"] and "browser_tabs" not in outils_recus()
+
+
+def test_lecture_des_fichiers_de_secrets(tmp_path):
+    fichier = tmp_path / "s.env"
+    fichier.write_text("# c\n\nA=1\nB = \"deux\"\nmauvaise ligne\n", encoding="utf-8")
+    assert portier.lire_env(fichier) == {"A": "1", "B": "deux"}
+    assert portier.lire_env(tmp_path / "absent.env") == {}
+    assert portier.hote_autorise("espace-client.edf.fr", ["edf.fr"])
+    assert not portier.hote_autorise("edf.fr.pirate.example", ["edf.fr"])

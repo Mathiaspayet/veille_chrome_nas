@@ -79,10 +79,35 @@
   **didactique** (expliquer les termes techniques simplement). Les commentaires
   du code et les messages affichés par les scripts sont en français.
 
+- **Échange de fichiers avec gestion-locative** (depuis le 30/11/2026) :
+  Playwright MCP branché par CDP (`noDefaults: true`) ne règle PAS les
+  téléchargements : Chrome les enregistre lui-même dans son dossier
+  (politique `DownloadDirectory` = /config/Downloads, PDF téléchargés par
+  `AlwaysOpenPdfExternally`), soit `donnees/chrome/Downloads` sur le NAS,
+  monté en lecture seule dans gestion-locative. Dans l'autre sens, le pont
+  n'accepte de déposer (browser_file_upload) que des fichiers de son dossier
+  de travail `/app` (sans racines MCP, cwd du processus) : `donnees/a-deposer`
+  y est monté en lecture seule (`/app/a-deposer`), gestion-locative y écrit.
+  Ne pas activer `--allow-unrestricted-file-access` (ouvrirait aussi file://).
+
 ## Règles du projet
 - Ne jamais écrire de mot de passe ni d'identifiant de site dans le dépôt.
   L'utilisateur se connecte lui-même dans le Chrome du NAS ; les scripts
   réutilisent ses cookies. `reglages.env` et `donnees/` sont dans `.gitignore`.
+- Depuis le 01/12/2026, le gestionnaire de mots de passe de Chrome est
+  autorisé (`PasswordManagerEnabled`) : Mathias peut y enregistrer LUI-MÊME
+  le mot de passe d'un site peu sensible à session courte (fournisseur
+  d'énergie), pour que Claude se connecte en cliquant sans jamais voir le
+  mot de passe. Jamais celui de la banque. Cartes bancaires toujours
+  interdites (`AutofillCreditCardEnabled`).
+- **Secrets** (depuis le 01/12/2026) : `donnees/secrets/secrets.env` (NOM=valeur,
+  passé au pont par `--secrets` dans demarrer-pont.sh s'il contient un secret)
+  et `sites.env` (NOM=domaine[,domaine]). Playwright MCP tape la valeur quand
+  Claude écrit le NOM dans browser_type / browser_fill_form et masque la valeur
+  dans ses réponses. Le portier (`controler_secrets`) demande au pont l'onglet
+  en cours (browser_tabs, même session) et refuse si l'hôte n'est pas un
+  domaine autorisé du secret ; secret sans site = toujours refusé. Jamais la
+  banque. Modifier secrets.env demande de redémarrer le conteneur pont-mcp.
 - Un script ne valide jamais un paiement ni une commande : il prépare, et
   l'humain valide.
 - Les ports 9222/9223 ne doivent jamais être publiés : le pont y accède

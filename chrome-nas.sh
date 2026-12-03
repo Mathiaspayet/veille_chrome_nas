@@ -56,8 +56,41 @@ export PUID PGID
 # Le Docker de Synology refuse de démarrer un conteneur si un dossier
 # qu'on lui « prête » n'existe pas encore (« Bind mount failed ») :
 # on les crée donc à l'avance, et on te les attribue.
-mkdir -p "$DOSSIER/donnees/chrome" "$DOSSIER/donnees/portier"
-chown "$PUID:$PGID" "$DOSSIER/donnees" "$DOSSIER/donnees/chrome" "$DOSSIER/donnees/portier" 2>/dev/null
+#  - chrome/Downloads : les téléchargements de Chrome, lus par l'appli
+#    gestion-locative (factures, relevés) ;
+#  - a-deposer : fichiers préparés par gestion-locative, que Claude dépose
+#    sur un site (portail du comptable) avec le pont.
+#  - secrets : mots de passe que le pont tape sans que Claude les voie
+#    (secrets.env) et site autorisé pour chacun (sites.env).
+mkdir -p "$DOSSIER/donnees/chrome/Downloads" "$DOSSIER/donnees/portier" "$DOSSIER/donnees/a-deposer" \
+  "$DOSSIER/donnees/secrets"
+chown "$PUID:$PGID" "$DOSSIER/donnees" "$DOSSIER/donnees/chrome" "$DOSSIER/donnees/chrome/Downloads" \
+  "$DOSSIER/donnees/portier" "$DOSSIER/donnees/a-deposer" "$DOSSIER/donnees/secrets" 2>/dev/null
+# Modèles des deux fichiers de secrets, créés une seule fois (jamais écrasés).
+if [ ! -e "$DOSSIER/donnees/secrets/secrets.env" ]; then
+  cat > "$DOSSIER/donnees/secrets/secrets.env" <<'MODELE'
+# Mots de passe que le pont tape à la place de Claude, sans qu'il les voie.
+# Une ligne par secret : NOM=valeur (sans espace autour du =).
+# Claude écrit le NOM (ex. EDF_MOT_DE_PASSE) ; le pont tape la valeur.
+# Chaque NOM doit aussi avoir son site dans sites.env, sinon il est refusé.
+# Après une modification : redémarrer le conteneur « pont-mcp »
+# (Container Manager > Conteneur > pont-mcp > Action > Redémarrer).
+# Ne JAMAIS mettre ici le code de la banque.
+#EDF_IDENTIFIANT=ton.adresse@exemple.fr
+#EDF_MOT_DE_PASSE=ton-mot-de-passe-edf
+MODELE
+fi
+if [ ! -e "$DOSSIER/donnees/secrets/sites.env" ]; then
+  cat > "$DOSSIER/donnees/secrets/sites.env" <<'MODELE'
+# Site où chaque secret peut être tapé : NOM=domaine (plusieurs domaines :
+# séparés par des virgules). Le portier refuse ailleurs.
+EDF_IDENTIFIANT=edf.fr
+EDF_MOT_DE_PASSE=edf.fr
+MODELE
+fi
+chown "$PUID:$PGID" "$DOSSIER/donnees/secrets/secrets.env" "$DOSSIER/donnees/secrets/sites.env" 2>/dev/null
+# Lisibles par le pont (utilisateur « node » du conteneur), en lecture seule.
+chmod 644 "$DOSSIER/donnees/secrets/secrets.env" "$DOSSIER/donnees/secrets/sites.env" 2>/dev/null
 JOURNAL="$DOSSIER/donnees/journal.txt"
 # Numéro de la version du projet installée (écrit après une mise à jour réussie).
 VERSION_INSTALLEE="$DOSSIER/donnees/version.txt"

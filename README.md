@@ -354,6 +354,47 @@ travailler en direct.
   couper **tous** les accès d'un coup : lance la tâche d'arrêt, supprime le
   fichier `donnees/portier/portier.sqlite3`, puis **Exécuter** « Démarrer ».
 
+### Échanger des fichiers avec l'appli gestion-locative
+
+Le pont et l'appli gestion-locative (sur le même NAS) se partagent deux
+dossiers de `donnees/`, créés tout seuls par `chrome-nas.sh` :
+
+| Dossier du NAS | Rôle |
+|---|---|
+| `donnees/chrome/Downloads` | les **téléchargements** de Chrome. Les PDF y sont toujours enregistrés (au lieu d'être affichés), sans question. L'appli gestion-locative les lit (lecture seule) pour y prendre les factures et relevés que Claude a téléchargés. |
+| `donnees/a-deposer` | les fichiers que l'appli **prépare** (point trimestriel du comptable). Le pont les voit, en lecture seule, sous `/app/a-deposer/…` : c'est le chemin à donner à l'outil de dépôt de fichiers. |
+
+Côté gestion-locative, ces deux dossiers sont ajoutés à son fichier compose
+(voir son mode d'emploi `docs/MCP.md`, section « Chrome du NAS »).
+
+Rien n'est jamais envoyé par l'un dans le dossier de l'autre sans que tu
+l'aies demandé à Claude, et tu valides toi-même chaque envoi sur le site.
+
+### Mots de passe tapés par le pont, sans que Claude les voie (« secrets »)
+
+Pour un site dont la session expire vite (le fournisseur d'énergie), Claude
+peut se connecter seul **sans jamais connaître le mot de passe** :
+
+1. Dans File Station, ouvre `donnees/secrets/secrets.env` (créé par
+   `chrome-nas.sh`) avec l'Éditeur de texte, enlève le `#` devant les lignes
+   `EDF_…` et remplace les valeurs par ton adresse et ton mot de passe.
+2. `donnees/secrets/sites.env` indique **le seul site** où chaque secret peut
+   être tapé (`EDF_MOT_DE_PASSE=edf.fr`). Un secret sans site est toujours
+   refusé.
+3. Redémarre le conteneur **pont-mcp** (Container Manager → Conteneur →
+   pont-mcp → Action → Redémarrer) : le pont lit les secrets à son démarrage.
+
+Ensuite, Claude écrit seulement le **nom** (`EDF_MOT_DE_PASSE`) dans le champ ;
+le pont tape la vraie valeur, et la remplace par `<secret>EDF_MOT_DE_PASSE</secret>`
+dans tout ce qu'il renvoie à Claude. Avant de laisser passer, le **portier**
+vérifie que l'onglet est bien sur le site prévu : une page piégée ne peut pas
+faire taper ton mot de passe ailleurs.
+
+À savoir : ces fichiers contiennent le mot de passe **en clair sur le NAS**
+(comme `reglages.env`) ; ils ne vont jamais sur GitHub (`donnees/` est ignoré).
+**Jamais le code de la banque** : elle demande de toute façon une validation
+sur ton téléphone.
+
 ---
 
 ## Sécurité : les règles à respecter
@@ -369,9 +410,16 @@ travailler en direct.
   le récupère peut se faire passer pour toi sur ces sites : ne le partage
   pas. Il n'est jamais envoyé sur GitHub (voir `.gitignore`), tout comme
   `reglages.env`.
-- Ce Chrome est réglé pour **ne jamais enregistrer de mot de passe ni de carte
-  bancaire** (fichier `reglages-chrome/politiques.json`). Tu restes connecté
-  grâce aux cookies, pas grâce à un mot de passe mémorisé.
+- Ce Chrome est réglé pour **ne jamais enregistrer de carte bancaire**
+  (fichier `reglages-chrome/politiques.json`). Il peut **retenir un mot de
+  passe**, quand tu le lui demandes (« Enregistrer » dans la bulle qui apparaît
+  après une connexion) : à réserver aux sites **peu sensibles** dont la
+  session expire vite, comme le fournisseur d'énergie. Chrome remplit alors
+  le formulaire lui-même et Claude n'a qu'à cliquer sur « Se connecter » :
+  **il ne voit jamais le mot de passe**. Pour la **banque**, réponds toujours
+  « Jamais » : tu t'y connectes toi-même (validation sur ton téléphone).
+  Les mots de passe retenus sont dans `donnees/chrome` (voir le point
+  précédent) ; la liste se gère dans Chrome, page `chrome://password-manager`.
 - **Le paiement, c'est toi.** Claude peut préparer, mais c'est toi qui valides
   les commandes.
 - **Protège ton compte GitHub** avec la double authentification : ce qui
@@ -417,7 +465,7 @@ veille_chrome_nas/
 ├── docker-compose.yml        ← décrit les 3 conteneurs (chrome, pont-mcp, portier)
 ├── reglages-chrome/
 │   ├── options-chrome.sh     ← ouvre la « prise » du pont MCP + Chrome en français
-│   ├── politiques.json       ← rouvre la session au démarrage, pas de mot de passe ni de CB enregistrés
+│   ├── politiques.json       ← rouvre la session, pas de CB enregistrée, téléchargements rangés
 │   ├── veilleur-chrome.sh    ← relance Chrome tout seul s'il a été fermé
 │   └── relais-cdp.sh         ← rend la prise de pilotage accessible au pont (réseau du projet seulement)
 ├── pont-mcp/
@@ -432,6 +480,9 @@ veille_chrome_nas/
 │   └── requirements.txt      ← bibliothèques Python du portier
 └── donnees/                  ← créé au premier démarrage — privé
     ├── chrome/               ← ton profil Chrome (connexions)
+    │   └── Downloads/        ← téléchargements (lus par gestion-locative)
+    ├── a-deposer/            ← fichiers préparés par gestion-locative, à déposer sur un site
+    ├── secrets/              ← secrets.env (mots de passe tapés par le pont) et sites.env (site de chacun)
     ├── portier/              ← autorisations données à Claude (empreintes)
     └── journal.txt           ← tout ce que font les tâches
 ```
