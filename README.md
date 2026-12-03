@@ -195,6 +195,9 @@ plus bas.
   c'est normal, tu peux cliquer sur **Restaurer** ou fermer la bulle. Tes
   connexions sont conservées.
 - Après un redémarrage du NAS, Chrome se relance tout seul.
+- Le portier ferme les conversations avec Claude **inactives depuis une
+  heure**, pour que le pont ne garde pas de mémoire inutilement. Si tu
+  reprends une ancienne conversation, Claude se reconnecte tout seul.
 - Quand Watchtower installe une nouvelle version de Chrome (souvent une
   fois par semaine), Chrome redémarre en quelques secondes. Tes connexions
   sont conservées. Si Claude travaillait dans Chrome à ce moment-là, il

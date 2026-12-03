@@ -152,6 +152,20 @@
   attend que Chrome soit joignable, soit directement sur 127.0.0.1:9222
   (ancien plan → pas de relais, pour ne pas voler le port de Chrome), soit
   via chrome:9223 (nouveau plan → relais).
+- **Fuite par conversation** (constatée le 30/11/2026) : chaque session MCP
+  (une par conversation de Claude) gardait sa propre connexion CDP à Chrome
+  et de la mémoire dans le pont, sans jamais être fermée (40 sessions →
+  84 connexions, +60 Mo, avertissement Node « MaxListenersExceededWarning »).
+  Remèdes : `--shared-browser-context` (une seule connexion CDP) et ménage
+  par le portier : il suit les sessions (en-tête Mcp-Session-Id) et envoie
+  DELETE au pont pour celles inactives depuis PORTIER_INACTIVITE (3600 s,
+  vérif. toutes les PORTIER_MENAGE = 300 s). Une session fermée répond 404 ;
+  le client MCP doit alors en rouvrir une (norme MCP). Pas de plantage
+  reproduit : Chrome fermé/recréé en pleine conversation → erreur pendant
+  l'absence de Chrome, puis rétabli seul.
+- Le workflow refabrique les images chaque lundi (cron, exécuté avec
+  retard par GitHub) : Watchtower redémarre alors pont et portier, ce qui
+  peut ressembler à une panne vu de Claude (sessions perdues → 404).
 - Test de bout en bout : créer `reglages.env`, puis `bash chrome-nas.sh
   demarrer`, puis le parcours OAuth + appels MCP à travers le portier
   (127.0.0.1:8930) : enregistrement, autorisation, jeton, initialize,
