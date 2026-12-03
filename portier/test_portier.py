@@ -4,6 +4,7 @@ Un faux « pont » remplace Playwright MCP : il renvoie une liste d'outils
 contenant l'outil dangereux, pour vérifier que le portier le retire.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -44,6 +45,17 @@ async def faux_pont(request):
         resultat = {"jsonrpc": "2.0", "id": message["id"], "result": {"content": [{"type": "text", "text": texte}]}}
         return Response(f"event: message\ndata: {json.dumps(resultat)}\n\n", media_type="text/event-stream",
                         headers=entetes)
+    if message.get("method") == "tools/call":
+        arguments = params.get("arguments") or {}
+        if params.get("name") == "browser_navigate" and arguments.get("url", "").endswith(".pdf"):
+            return erreur_d_outil(message, entetes, "### Error\nError: page.goto: Download is starting\n"
+                                  "Call log:\n  - navigating to \"https://banque.example/releve.pdf\"")
+        if params.get("name") == "browser_snapshot" and onglet.get("chrome_muet"):
+            return erreur_d_outil(message, entetes, "### Error\nError: browserType.connectOverCDP: Timeout "
+                                  "30000ms exceeded.\nCall log:\n  - retrieving websocket url from "
+                                  "http://127.0.0.1:9222")
+        if params.get("name") == "browser_wait_for":
+            await asyncio.sleep(arguments.get("time", 0))
     if message.get("method") == "tools/list":
         resultat = {"jsonrpc": "2.0", "id": message["id"], "result": {"tools": OUTILS}}
         if message.get("params", {}).get("format") == "sse":
@@ -54,12 +66,20 @@ async def faux_pont(request):
                         headers=entetes)
 
 
+def erreur_d_outil(message, entetes, texte):
+    resultat = {"jsonrpc": "2.0", "id": message["id"],
+                "result": {"content": [{"type": "text", "text": texte}], "isError": True}}
+    return Response(f"event: message\ndata: {json.dumps(resultat)}\n\n", media_type="text/event-stream",
+                    headers=entetes)
+
+
 PONT = Starlette(routes=[Route("/mcp", faux_pont, methods=["GET", "POST", "DELETE"])])
 
 
 @pytest.fixture
 def client(tmp_path):
     recu_par_le_pont.clear()
+    onglet.clear()
     onglet["url"] = "https://espace-client.edf.fr/sso/XUI/#login"
     secrets_dir = tmp_path / "secrets"
     secrets_dir.mkdir()
@@ -393,3 +413,72 @@ def test_lecture_des_fichiers_de_secrets(tmp_path):
     assert portier.lire_env(tmp_path / "absent.env") == {}
     assert portier.hote_autorise("espace-client.edf.fr", ["edf.fr"])
     assert not portier.hote_autorise("edf.fr.pirate.example", ["edf.fr"])
+
+
+# --------------------------------------------------------------------------- appels d'outils
+
+def outil(client, jeton, nom, arguments):
+    return appel(client, jeton, {"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                                 "params": {"name": nom, "arguments": arguments}},
+                 **{"Mcp-Session-Id": "session-1"})
+
+
+def resultat_sse(reponse):
+    return [json.loads(ligne[5:]) for ligne in reponse.text.split("\n") if ligne.startswith("data:")][0]["result"]
+
+
+def test_script_evaluate_limite_dans_le_temps(client):
+    _, jetons = obtenir_jetons(client)
+    script = "async () => { await new Promise(() => {}); } // ne finit jamais"
+    r = outil(client, jetons["access_token"], "browser_evaluate", {"function": script, "element": "x"})
+    assert r.status_code == 200
+    envoye = json.loads(recu_par_le_pont[-1]["corps"])["params"]["arguments"]
+    assert envoye["element"] == "x"                       # le reste n'est pas touché
+    assert script + "\n" in envoye["function"]            # le script d'origine, entier
+    assert "Promise.race" in envoye["function"] and "30000" in envoye["function"]
+    assert "Délai dépassé" in envoye["function"]
+
+
+def test_telechargement_n_est_pas_une_erreur(client, capsys):
+    _, jetons = obtenir_jetons(client)
+    r = outil(client, jetons["access_token"], "browser_navigate", {"url": "https://banque.example/releve.pdf"})
+    resultat = resultat_sse(r)
+    assert "isError" not in resultat
+    assert resultat["content"][0]["text"].startswith("### Result\nTéléchargement lancé")
+    assert "Outil browser_navigate : ok (" in capsys.readouterr().out
+
+
+def test_conseil_quand_chrome_ne_repond_plus(client, capsys):
+    _, jetons = obtenir_jetons(client)
+    onglet["chrome_muet"] = True
+    resultat = resultat_sse(outil(client, jetons["access_token"], "browser_snapshot", {}))
+    assert resultat["isError"] is True
+    assert "retrieving websocket url" in resultat["content"][0]["text"]   # l'erreur d'origine reste
+    assert "veilleur" in resultat["content"][-1]["text"]
+    journal = capsys.readouterr().out
+    assert "Outil browser_snapshot : erreur : Error: browserType.connectOverCDP" in journal
+
+
+def test_journal_des_appels(client, capsys):
+    _, jetons = obtenir_jetons(client)
+    outil(client, jetons["access_token"], "browser_click", {"target": "e3"})
+    outil(client, jetons["access_token"], "browser_run_code_unsafe", {})
+    journal = capsys.readouterr().out.splitlines()
+    assert any(ligne.startswith("Outil browser_click : ok (0,") for ligne in journal)
+    assert any(ligne.startswith("Outil browser_run_code_unsafe : refusé par le portier") for ligne in journal)
+
+
+def test_appel_trop_long_rend_la_main(tmp_path, capsys):
+    app = portier.creer_app(UTILISATEUR, MOT_DE_PASSE, str(tmp_path / "base.sqlite3"), "http://pont/mcp",
+                            transport=httpx.ASGITransport(app=PONT), http_local=True, attente_echec=0,
+                            delai_outil=0.3)
+    with TestClient(app, base_url="http://nas.test") as c:
+        _, jetons = obtenir_jetons(c)
+        r = outil(c, jetons["access_token"], "browser_wait_for", {"time": 5})
+        assert r.status_code == 200
+        resultat = r.json()["result"]
+        assert resultat["isError"] is True and "pas répondu en 0.3 s" in resultat["content"][0]["text"]
+        assert "erreur : pas de réponse du pont en 0.3 s" in capsys.readouterr().out
+        # L'appel suivant passe normalement.
+        r = outil(c, jetons["access_token"], "browser_click", {"target": "e1"})
+        assert r.json()["result"]["recu"] == "tools/call"

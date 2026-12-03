@@ -4,5 +4,11 @@
   "AutofillCreditCardEnabled": false,
   "DownloadDirectory": "/config/Downloads",
   "PromptForDownloadLocation": false,
-  "AlwaysOpenPdfExternally": true
+  "AlwaysOpenPdfExternally": true,
+  "AutomaticDownloadsAllowedForUrls": [
+    "https://[*.]banquepopulaire.fr",
+    "https://drive.google.com",
+    "https://drive.usercontent.google.com",
+    "https://gl.bignasmathias.synology.me"
+  ]
 }

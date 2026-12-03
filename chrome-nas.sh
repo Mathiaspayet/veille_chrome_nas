@@ -105,6 +105,14 @@ for service in veilleur-chrome.sh relais-cdp.sh; do
   fi
 done
 
+# Empreinte des réglages de Chrome (un résumé de leur contenu). Docker ne
+# voit pas qu'un fichier monté a changé ; cette empreinte, mise en
+# étiquette du conteneur chrome (docker-compose.yml), change avec eux : à
+# la mise à jour suivante, Docker recrée alors le conteneur et Chrome
+# redémarre avec les nouveaux réglages (veilleur, options, politiques).
+EMPREINTE_REGLAGES_CHROME="$(cat "$DOSSIER"/reglages-chrome/* 2>/dev/null | sha256sum | cut -c1-16)"
+export EMPREINTE_REGLAGES_CHROME
+
 # Le journal ne garde que les 2000 dernières lignes.
 if [ -f "$JOURNAL" ] && [ "$(wc -l < "$JOURNAL")" -gt 2000 ]; then
   tail -n 2000 "$JOURNAL" > "$JOURNAL.tmp" && mv "$JOURNAL.tmp" "$JOURNAL"
