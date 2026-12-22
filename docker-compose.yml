@@ -18,15 +18,16 @@
 #      autorisé (OAuth, avec l'identifiant et le mot de passe de
 #      reglages.env) ; les outils dangereux du pont y sont bloqués.
 #
-#  On ne lance pas ce fichier directement : c'est le script
-#  chrome-nas.sh (appelé par le Planificateur de tâches) qui s'en charge.
-#  Les réglages personnels (mot de passe...) sont dans reglages.env,
-#  à créer à partir de reglages-exemple.env. Ce fichier n'est jamais
-#  envoyé sur GitHub.
+#  Ce fichier est utilisé par le script chrome-nas.sh (appelé par le
+#  Planificateur de tâches) et par Container Manager (onglet Projet).
+#  Les réglages personnels (mot de passe...) sont dans reglages.env, à
+#  créer à partir de reglages-exemple.env. chrome-nas.sh en tire le
+#  fichier .env, lu ici. Aucun des deux n'est envoyé sur GitHub.
 # =====================================================================
 
 # Nom du projet : les conteneurs et images s'appellent toujours pareil,
-# quel que soit le nom du dossier.
+# quel que soit le nom du dossier. Ne pas le changer : c'est aussi le nom
+# du projet dans Container Manager.
 name: veille_chrome_nas
 
 services:
@@ -47,8 +48,8 @@ services:
       # Identifiant + mot de passe demandés quand tu ouvres le Chrome
       # depuis ton PC. Obligatoires : sans eux, n'importe qui sur ton
       # réseau pourrait utiliser tes comptes connectés.
-      - CUSTOM_USER=${CHROME_UTILISATEUR:?Crée le fichier reglages.env (voir reglages-exemple.env) et remplis CHROME_UTILISATEUR}
-      - PASSWORD=${CHROME_MOT_DE_PASSE:?Crée le fichier reglages.env (voir reglages-exemple.env) et remplis CHROME_MOT_DE_PASSE}
+      - CUSTOM_USER=${CHROME_UTILISATEUR:?Fichier .env absent ou incomplet, remplis CHROME_UTILISATEUR dans reglages.env puis exécute la tâche Démarrer}
+      - PASSWORD=${CHROME_MOT_DE_PASSE:?Fichier .env absent ou incomplet, remplis CHROME_MOT_DE_PASSE dans reglages.env puis exécute la tâche Démarrer}
     volumes:
       # Le profil Chrome (cookies, favoris, sessions) est enregistré ici,
       # sur le disque du NAS. Il survit aux redémarrages.
@@ -141,8 +142,8 @@ services:
       - PONT_MCP_URL=http://pont-mcp:8931/mcp
       # Les mêmes identifiant et mot de passe que pour ouvrir Chrome :
       # ce sont eux qu'il faut saisir pour autoriser Claude.
-      - CHROME_UTILISATEUR=${CHROME_UTILISATEUR:?Crée le fichier reglages.env (voir reglages-exemple.env) et remplis CHROME_UTILISATEUR}
-      - CHROME_MOT_DE_PASSE=${CHROME_MOT_DE_PASSE:?Crée le fichier reglages.env (voir reglages-exemple.env) et remplis CHROME_MOT_DE_PASSE}
+      - CHROME_UTILISATEUR=${CHROME_UTILISATEUR:?Fichier .env absent ou incomplet, remplis CHROME_UTILISATEUR dans reglages.env puis exécute la tâche Démarrer}
+      - CHROME_MOT_DE_PASSE=${CHROME_MOT_DE_PASSE:?Fichier .env absent ou incomplet, remplis CHROME_MOT_DE_PASSE dans reglages.env puis exécute la tâche Démarrer}
     volumes:
       # Les autorisations données à Claude (empreintes des jetons) :
       # elles survivent aux redémarrages.

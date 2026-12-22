@@ -36,6 +36,17 @@
 - Ports déjà pris sur le NAS par ces projets : 8000, 8010, 8020, 8080,
   8081, 8095, 8100. Ce projet utilise 3001 (Chrome) et 8930 (portier,
   publié sur 127.0.0.1 seulement).
+- **Projet Container Manager** (depuis le 22/12/2026, sur le modèle de
+  triphotos) : les 3 conteneurs forment le projet `veille_chrome_nas`, créé
+  une fois à la main dans Container Manager (README, étape 8), car DSM
+  n'affiche que les projets créés dans sa fenêtre. DSM ne lit que `.env` :
+  chrome-nas.sh le fabrique (`fabriquer_env`) à partir de reglages.env, plus
+  PUID, PGID et EMPREINTE_REGLAGES_CHROME. Toute nouvelle variable du
+  compose doit passer par ce fichier (jamais par `export` ni `--env-file`),
+  sinon script et DSM recréeraient les conteneurs à tour de rôle. Ne changer
+  ni le nom du projet, ni le dossier. `demarrer` garde son `up -d` : même
+  projet, donc aucun conteneur recréé si rien n'a changé (essayé ici avec
+  des images factices ; pas vérifié sur DSM).
 - **Pont MCP** (pour que Claude pilote Chrome via un connecteur claude.ai) :
   conteneur `pont-mcp` (Playwright MCP, version fixée dans
   pont-mcp/package-lock.json, écoute 0.0.0.0:8931 sur le réseau du projet,
@@ -112,8 +123,8 @@
   l'humain valide.
 - Les ports 9222/9223 ne doivent jamais être publiés : le pont y accède
   par le réseau Docker du projet (relais).
-- Tout passe par `chrome-nas.sh` : il lit `reglages.env` (copie nettoyée des
-  fins de ligne Windows, passée avec `--env-file`), détecte PUID/PGID à partir
+- Tout passe par `chrome-nas.sh` : il lit `reglages.env` et en tire `.env` (sans
+  les fins de ligne Windows), détecte PUID/PGID à partir
   du propriétaire du dossier et écrit dans `donnees/journal.txt`. Toute
   nouvelle fonction doit rester utilisable depuis le Planificateur de tâches
   (sans terminal interactif).

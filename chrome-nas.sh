@@ -15,7 +15,8 @@
 #               tout. Sans danger : on peut la relancer. Ensuite, les
 #               mises à jour sont faites par le Watchtower déjà présent
 #               sur le NAS (portée gestion-locative).
-#    arreter  : arrête Chrome et le pont (pour libérer la mémoire du NAS).
+#    arreter  : arrête et retire les 3 conteneurs (pour libérer la mémoire
+#               du NAS). Tes données restent dans donnees/.
 #    mettre-a-jour : regarde sur GitHub s'il existe une nouvelle version
 #               du projet. Si non : ne fait rien (et n'écrit rien). Si
 #               oui : télécharge les fichiers (sans toucher à reglages.env
@@ -27,6 +28,12 @@
 #  télécharge d'abord la dernière version de ce script lui-même dans le
 #  dossier du projet (voir README) : elle marche même sur une installation
 #  vide ou ancienne.
+#
+#  Les 3 conteneurs forment un « projet » (veille_chrome_nas), visible
+#  dans Container Manager > Projet une fois qu'il y a été créé (voir
+#  README, étape 8). Container Manager et ce script agissent sur le même
+#  projet : même docker-compose.yml, mêmes réglages (fichier .env,
+#  fabriqué ici à partir de reglages.env).
 #
 #  Tout ce qui se passe est noté dans donnees/journal.txt
 # =====================================================================
@@ -51,7 +58,6 @@ export PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin:$PATH"
 # du projet (toi), pour que tu puisses les ouvrir et les supprimer.
 PUID="$(ls -nd "$DOSSIER" | awk '{print $3}')"
 PGID="$(ls -nd "$DOSSIER" | awk '{print $4}')"
-export PUID PGID
 
 # Le Docker de Synology refuse de démarrer un conteneur si un dossier
 # qu'on lui « prête » n'existe pas encore (« Bind mount failed ») :
@@ -111,7 +117,6 @@ done
 # la mise à jour suivante, Docker recrée alors le conteneur et Chrome
 # redémarre avec les nouveaux réglages (veilleur, options, politiques).
 EMPREINTE_REGLAGES_CHROME="$(cat "$DOSSIER"/reglages-chrome/* 2>/dev/null | sha256sum | cut -c1-16)"
-export EMPREINTE_REGLAGES_CHROME
 
 # Le journal ne garde que les 2000 dernières lignes.
 if [ -f "$JOURNAL" ] && [ "$(wc -l < "$JOURNAL")" -gt 2000 ]; then
@@ -127,7 +132,7 @@ executer() { "$@" 2>&1 | tee -a "$JOURNAL"; return "${PIPESTATUS[0]}"; }
 # Rend au propriétaire du dossier les fichiers créés par ce script.
 rendre_les_fichiers() {
   chown "$PUID:$PGID" "$DOSSIER/donnees" "$JOURNAL" 2>/dev/null
-  rm -f "${REGLAGES_PROPRES:-}"
+  rm -f "$DOSSIER/.env.nouveau"
 }
 trap rendre_les_fichiers EXIT
 
@@ -143,20 +148,51 @@ fi
 
 # --- Vérification de reglages.env -------------------------------------
 
+# Contenu de reglages.env sans ce que Windows peut y ajouter : retours à la
+# ligne spéciaux (\r) et marqueur invisible au tout début (« BOM »).
+reglages_propres() { tr -d '\r' < reglages.env | LC_ALL=C sed $'1s/^\xef\xbb\xbf//'; }
+
+# Valeur d'un réglage de reglages.env, vide s'il est absent.
+lire_reglage() { reglages_propres | sed -n "s/^$1=//p" | tail -n 1; }
+
+# Première ligne du fichier .env, pour reconnaître celui fabriqué ici.
+MARQUE_ENV="# Fabriqué par chrome-nas.sh : ne pas modifier (tes réglages sont dans reglages.env)."
+
+# Fabrique le fichier .env, le seul que Docker ET Container Manager lisent
+# d'eux-mêmes : les réglages de reglages.env (commentaires enlevés), plus
+# les valeurs trouvées par ce script. Lisible par toi seul (mot de passe).
+fabriquer_env() {
+  # Un .env qui ne vient pas de ce script est mis de côté, pas écrasé.
+  if [ -f .env ] && [ "$(head -n 1 .env)" != "$MARQUE_ENV" ]; then
+    mv .env "donnees/ancien-env-$(date +%Y%m%d-%H%M%S).txt" \
+      && journal "⚠️ Un autre fichier .env existait : il est mis de côté dans donnees/."
+  fi
+  if ! {
+    rm -f .env.nouveau
+    (umask 077
+      {
+        echo "$MARQUE_ENV"
+        reglages_propres | sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d'
+        echo
+        echo "PUID=$PUID"
+        echo "PGID=$PGID"
+        echo "EMPREINTE_REGLAGES_CHROME=$EMPREINTE_REGLAGES_CHROME"
+      } > .env.nouveau) && chown "$PUID:$PGID" .env.nouveau && mv -f .env.nouveau .env
+  }; then
+    journal "❌ Impossible d'écrire le fichier .env dans $DOSSIER (disque plein ?)."
+    exit 1
+  fi
+}
+
 verifier_reglages() {
   if [ ! -f reglages.env ]; then
     journal "❌ Le fichier reglages.env est introuvable dans $DOSSIER."
     journal "   Renomme reglages-exemple.env en reglages.env et remplis-le (étape 4 du guide)."
     exit 1
   fi
-  # Copie « nettoyée » des réglages (retours à la ligne façon Windows
-  # enlevés), lue par Docker puis effacée à la fin.
-  REGLAGES_PROPRES="$(mktemp)"
-  tr -d '\r' < reglages.env > "$REGLAGES_PROPRES"
-
   local util mdp
-  util="$(sed -n 's/^CHROME_UTILISATEUR=//p' "$REGLAGES_PROPRES" | tail -n 1)"
-  mdp="$(sed -n 's/^CHROME_MOT_DE_PASSE=//p' "$REGLAGES_PROPRES" | tail -n 1)"
+  util="$(lire_reglage CHROME_UTILISATEUR)"
+  mdp="$(lire_reglage CHROME_MOT_DE_PASSE)"
   if [ -z "$util" ]; then
     journal "❌ CHROME_UTILISATEUR est vide dans reglages.env."
     exit 1
@@ -169,6 +205,7 @@ verifier_reglages() {
     journal "❌ Le mot de passe de reglages.env ne doit contenir que des lettres sans accents, des chiffres, - ou _."
     exit 1
   fi
+  fabriquer_env
 }
 
 # Les images utilisées : celle de Chrome (linuxserver), et les deux
@@ -179,8 +216,8 @@ declare -A IMAGES=(
   [portier]="ghcr.io/mathiaspayet/veille_chrome_nas-portier:latest"
 )
 
-# Raccourci : docker compose avec nos réglages.
-compose() { executer "${DC[@]}" --env-file "$REGLAGES_PROPRES" "$@"; }
+# Raccourci : docker compose sur notre projet (il lit .env tout seul).
+compose() { executer "${DC[@]}" -f docker-compose.yml "$@"; }
 
 # Numéro interne (identifiant) d'une image Docker, vide si absente.
 id_image() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
@@ -232,7 +269,7 @@ demarrer() {
   done
 
   local port
-  port="$(sed -n 's/^PORT_CHROME=//p' "$REGLAGES_PROPRES" | tail -n 1)"
+  port="$(lire_reglage PORT_CHROME)"
   journal "✅ Chrome tourne. Ouvre https://IP-DU-NAS:${port:-3001} depuis ton PC."
   journal "✅ Pont MCP et portier démarrés (voir le guide pour les relier à Claude)."
 
@@ -248,7 +285,23 @@ demarrer() {
 arreter() {
   verifier_reglages
   journal "Arrêt de Chrome et du pont MCP…"
-  compose down && journal "✅ Chrome et le pont sont arrêtés. Tes connexions restent enregistrées pour la prochaine fois."
+  if ! compose down; then
+    journal "❌ L'arrêt a échoué. Les messages ci-dessus donnent la raison."
+    exit 1
+  fi
+  # Au cas où le projet aurait été créé sous un autre nom dans Container
+  # Manager : ses conteneurs portent les mêmes noms et bloqueraient la suite.
+  local nom
+  for nom in chrome-nas pont-mcp portier-mcp; do
+    if docker container inspect "$nom" > /dev/null 2>&1; then
+      docker stop "$nom" > /dev/null 2>&1
+      if ! executer docker rm "$nom"; then
+        journal "❌ Le conteneur $nom n'a pas pu être retiré."
+        exit 1
+      fi
+    fi
+  done
+  journal "✅ Chrome et le pont sont arrêtés, les conteneurs sont retirés. Tes connexions restent enregistrées pour la prochaine fois."
 }
 
 mettre_a_jour() {

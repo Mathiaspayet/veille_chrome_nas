@@ -1,5 +1,7 @@
-# Ancien nom des réglages personnels : ne jamais les envoyer sur GitHub.
+# Réglages personnels recopiés pour Docker par chrome-nas.sh (mot de
+# passe) : ne jamais les envoyer sur GitHub.
 .env
+.env.nouveau
 
 # Profil Chrome (cookies = accès à tes comptes) et captures d'écran.
 donnees/
