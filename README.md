@@ -172,6 +172,79 @@ La première fois, la tâche télécharge Chrome et les images du projet
 > La petite barre colorée sur le bord gauche ouvre le menu de la page
 > d'accès : plein écran, presse-papiers, etc.
 
+### Étape 8 : regrouper les conteneurs dans l'onglet « Projet »
+
+À faire **une seule fois**, pour une installation neuve comme pour une
+installation déjà en service. Ensuite, `chrome-nas`, `pont-mcp` et
+`portier-mcp` apparaissent ensemble dans **Container Manager → Projet**, sous
+le nom **`veille_chrome_nas`**. Compte 10 minutes, dont quelques-unes sans Chrome.
+
+> **Pourquoi cette étape ?** Pour Docker, les trois conteneurs forment déjà un
+> projet. Mais Container Manager n'affiche dans **Projet** que ceux créés dans
+> sa propre fenêtre. On retire donc les conteneurs, puis on le laisse les
+> recréer. Un conteneur se jette et se refait sans risque : tes connexions, tes
+> téléchargements et l'autorisation donnée à Claude sont dans le dossier
+> `donnees/`, que cette étape ne touche pas.
+
+**A. Préparer les fichiers** (seulement si l'installation date d'avant le
+22 décembre 2026)
+
+1. **Exécute** la tâche « Chrome NAS – Mettre à jour le projet ».
+2. Attends 2 minutes, puis ouvre `donnees/journal.txt` : la fin doit afficher
+   `✅ Pont MCP et portier démarrés…`, puis `Version du projet installée`.
+
+**B. Retirer les conteneurs**
+
+1. **Planificateur de tâches → Créer → Tâche planifiée → Script défini par
+   l'utilisateur**. Tâche : **`Chrome NAS – Arrêter`**, utilisateur **`root`**,
+   **Activé** décoché (elle se lance à la main).
+2. Onglet **Paramètres de tâche**, colle cette ligne :
+
+   ```bash
+   bash /volume1/docker/veille_chrome_nas/chrome-nas.sh arreter
+   ```
+
+3. **OK**, puis **Exécuter**. Après une minute, `donnees/journal.txt` doit se
+   terminer par `✅ Chrome et le pont sont arrêtés, les conteneurs sont
+   retirés…`. Sinon, ne va pas plus loin et montre le journal à Claude.
+
+**C. Créer le projet**
+
+Les libellés marqués (?) n'ont pas pu être vérifiés et peuvent être un peu
+différents à l'écran.
+
+1. **Container Manager → Projet → Créer**.
+2. **Nom du projet** : **`veille_chrome_nas`**, exactement.
+3. **Chemin** : **Définir le chemin** (?), puis choisis le dossier
+   `docker/veille_chrome_nas`.
+4. Une fenêtre signale qu'un `docker-compose.yml` existe déjà : choisis
+   **Utiliser le docker-compose.yml existant** (?).
+5. Le contenu du fichier s'affiche : **n'y change rien**. Les mots comme
+   `${CHROME_MOT_DE_PASSE…}` sont normaux, Docker les remplace par tes
+   réglages. **Suivant**.
+6. **Paramètres du portail Web** (?) : **n'active rien**. **Suivant**.
+7. Laisse cochée la case qui démarre le projet (?), puis **Effectué**.
+
+**D. Vérifier**
+
+1. **Container Manager → Projet → `veille_chrome_nas`** : les trois conteneurs
+   sont en cours d'exécution.
+2. Ouvre Chrome comme d'habitude : tu es toujours connecté à tes sites.
+3. Si le connecteur « Chrome du NAS » est déjà installé dans Claude,
+   demande-lui d'ouvrir une page. Sinon, passe ce point : tu l'installeras
+   dans la section « Piloter Chrome depuis Claude ».
+
+**Si quelque chose ne va pas** : **Exécute** la tâche « Démarrer ». Elle remet
+les trois conteneurs en marche comme avant, avec les mêmes données.
+
+**Pour réessayer** : refais la partie B, puis la partie C. Si
+`veille_chrome_nas` est déjà dans la liste des projets, ne clique pas sur
+**Créer** : sélectionne-le, puis **Action → Construire** (?).
+
+> **N'utilise pas « Supprimer » ni « Nettoyer »** sur ce projet : d'après
+> Synology, ces boutons effacent aussi des données, et leur effet exact sur le
+> dossier `donnees/` n'a pas été vérifié. Pour tout arrêter, **Arrêter** suffit.
+
 **C'est terminé : Chrome est en place.** 🎉 Pour que Claude puisse le
 piloter, suis la section « Piloter Chrome depuis Claude : le pont MCP »
 plus bas.
@@ -188,8 +261,8 @@ plus bas.
 | Débloquer Chrome s'il est figé | Rien à faire, normalement : le **veilleur** s'en aperçoit (Chrome ne répond plus), l'arrête de force et le relance, avec ses onglets, en 1 à 2 minutes. S'il n'y arrive pas : **Container Manager → `chrome-nas` → Action → Redémarrer** |
 | Mettre à jour Chrome, le pont et le portier | Rien à faire : ton Watchtower (portée `gestion-locative`) vérifie toutes les 5 minutes et installe les nouvelles versions. Celles du pont et du portier sont fabriquées par GitHub à chaque modification du projet. |
 | Mettre à jour les fichiers du projet (réglages de Chrome, télécommande…) | **Exécuter** la tâche « Mettre à jour le projet » quand Claude te le signale (sans risque si rien n'a changé) |
-| Changer le mot de passe d'accès | Modifie `reglages.env`, puis **Exécuter** la tâche « Démarrer » |
-| Arrêter Chrome et le pont (libérer la mémoire) | Crée une tâche avec `bash /volume1/docker/veille_chrome_nas/chrome-nas.sh arreter` |
+| Changer le mot de passe d'accès | Modifie `reglages.env`, puis **Exécuter** la tâche « Démarrer » (les boutons de Container Manager ne lisent pas ce fichier) |
+| Arrêter Chrome et le pont (libérer la mémoire) | **Container Manager → Projet → `veille_chrome_nas` → Action → Arrêter**. Pour relancer : **Démarrer**, au même endroit |
 | Savoir ce qui s'est passé | Ouvre `donnees/journal.txt` avec l'Éditeur de texte |
 
 - Après un redémarrage (même brutal), Chrome rouvre tout seul ses
@@ -451,7 +524,7 @@ sur ton téléphone.
 - Le dossier **`donnees/chrome`** contient tes connexions (cookies). Quiconque
   le récupère peut se faire passer pour toi sur ces sites : ne le partage
   pas. Il n'est jamais envoyé sur GitHub (voir `.gitignore`), tout comme
-  `reglages.env`.
+  `reglages.env` et sa copie `.env`.
 - Ce Chrome est réglé pour **ne jamais enregistrer de carte bancaire**
   (fichier `reglages-chrome/politiques.json`). Il peut **retenir un mot de
   passe**, quand tu le lui demandes (« Enregistrer » dans la bulle qui apparaît
@@ -496,6 +569,9 @@ Commence toujours par lire la fin de **`donnees/journal.txt`**.
 | Journal de `chrome-nas` : `⚠️ … je n'insiste pas` | Chrome s'est figé 3 fois en une heure : redémarre `chrome-nas` (**Action → Redémarrer**), puis regarde avec Claude les fichiers de `donnees/chrome/journaux-chrome`. |
 | Claude : « pont_injoignable » | **Container Manager → Conteneur** : `pont-mcp` et `chrome-nas` doivent être en cours d'exécution. Sinon, **Exécuter** « Démarrer ». |
 | `❌ Impossible de télécharger « pont-mcp »` (ou portier) | Internet était peut-être coupé : relance « Démarrer » plus tard. Si ça persiste, vérifie que les images sont publiques (pont MCP, point 1). |
+| `Fichier .env absent ou incomplet` à la création du projet | Container Manager n'a pas trouvé tes réglages. **Exécute** la tâche « Démarrer » : elle refabrique le fichier `.env` et relance tout. Puis réessaie (étape 8, « Pour réessayer »). Si le message revient, montre-le à Claude. |
+| `The container name "/chrome-nas" is already in use` | Les anciens conteneurs sont encore là : refais la partie B de l'étape 8, puis « Pour réessayer ». |
+| Le projet a été créé sous un autre nom que `veille_chrome_nas` | Refais les parties B et C de l'étape 8 avec le nom exact. Le projet mal nommé reste dans la liste, vide : ne le démarre plus, et demande à Claude avant de le supprimer. |
 | Le port 3001 est déjà utilisé | Change `PORT_CHROME` dans `reglages.env` (par exemple 3005), relance « Démarrer » et utilise ce numéro dans l'adresse. |
 
 ---
@@ -507,6 +583,7 @@ veille_chrome_nas/
 ├── .github/workflows/images.yml ← recette de GitHub : tests, puis fabrication des 2 images
 ├── chrome-nas.sh             ← la « télécommande » appelée par le Planificateur de tâches
 ├── reglages-exemple.env      ← modèle de réglages, à renommer en reglages.env
+├── .env                      ← copie de tes réglages pour Docker et Container Manager, fabriquée par chrome-nas.sh (ne pas modifier)
 ├── docker-compose.yml        ← décrit les 3 conteneurs (chrome, pont-mcp, portier)
 ├── reglages-chrome/
 │   ├── options-chrome.sh     ← ouvre la « prise » du pont MCP, Chrome en français, journal de Chrome
